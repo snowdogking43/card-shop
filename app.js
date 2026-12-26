@@ -1,0 +1,498 @@
+'use strict';
+// Card Shop. Everything is kept on this device. The internet is only used for card pictures, prices and app updates.
+{
+const $=id=>document.getElementById(id),root=document.documentElement,API='https://api.scryfall.com',WEB=location.protocol.startsWith('http');
+const[catDate='',catCount='',catBytes='']=root.dataset.cat.split('|');
+try{root.dataset.look=localStorage.look||root.dataset.look}catch{}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const usd=c=>(c<0?'-':'')+'$'+(Math.abs(c)/100).toFixed(2);
+const cents=v=>v===''||v==null||!isFinite(v)?null:Math.round(v*100);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const wait=ms=>new Promise(r=>setTimeout(r,ms)),sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+const norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const ymd=(d=new Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const FIN={nonfoil:'Regular',foil:'Foil',etched:'Etched'},COND=['Near mint','Lightly played','Moderately played','Heavily played','Damaged'],PAY=['Cash','Cash App','Venmo','PayPal','Zelle','Trade','Other'];
+const LOOKS=[['meadow','Wildflower meadow'],['blossom','Cherry blossom'],['sunflower','Sunflower field'],['pond','Lily pond'],['moon','Moonlit garden (dark)']];
+const FLOWERS=[['poppy','Poppies'],['fern','Ferns'],['cornflower','Cornflowers'],['sunflower','Sunflowers'],['rose','Roses'],['daisy','Daisies'],['lily','Water lilies'],['cherry','Cherry blossom'],['moon','Moonflowers']];
+const CLOTH=[['','Match flower'],['#2c6a43','Green'],['#17585c','Teal'],['#27497a','Blue'],['#4d3a7c','Purple'],['#8a2f4a','Berry'],['#943a22','Rust'],['#73482c','Brown'],['#3a3f46','Charcoal']];
+const fresh=()=>({v:1,rev:0,shop:'Your card shop',tag:'',theme:'',logo:'',scene:'',ownScene:false,pin:'',next:101,items:[],binders:[{id:'b1',name:'Main binder',cols:3,rows:3,flower:'poppy'},{id:'b2',name:'Lands',cols:3,rows:3,flower:'fern'}],deals:[],bundles:[],look:[],draft:[],intake:[],trades:[],rates:{trade:70,cash:50},people:[],orders:[],loyal:{need:100,worth:500},backup:0,checked:0});
+let S=fresh(),db=null,cart={},wants=new Set(),haves=new Set(),findFor='item',warn='',prints=[],after=null;
+const U={side:'seller',tab:'cards',btab:'front',pg:1,q:'',aq:'',show:60,open:false,nick:'',where:'b1',busy:'',turn:''};
+const two=matchMedia('(min-width:1000px) and (orientation:landscape)'),dark=matchMedia('(prefers-color-scheme: dark)'),alone=matchMedia('(display-mode: standalone)'),installed=()=>alone.matches;
+
+// ---- storage: everything stays on this device ----
+const req=r=>new Promise((a,b)=>{r.onsuccess=()=>a(r.result);r.onerror=()=>b(r.error)});
+const settled=t=>new Promise((a,b)=>{t.oncomplete=a;t.onerror=t.onabort=()=>b(t.error||new Error('could not save'))});
+const kv=(m='readonly')=>db.transaction('kv',m).objectStore('kv'),pics=(m='readonly')=>db.transaction('pics',m).objectStore('pics');
+async function openDB(){const r=indexedDB.open('card-shop',1);r.onupgradeneeded=()=>{r.result.createObjectStore('kv');r.result.createObjectStore('pics')};db=await req(r)}
+let chain=Promise.resolve();
+function save(){
+ const from=S.rev++,copy=structuredClone(S);
+ chain=chain.then(()=>new Promise((ok,no)=>{
+  if(!db)return no(new Error('no storage'));
+  const t=db.transaction('kv','readwrite'),k=t.objectStore('kv'),g=k.get('state');let stale=false;
+  g.onsuccess=()=>{if(g.result&&g.result.rev!==from){stale=true;t.abort()}else k.put(copy,'state')};
+  t.oncomplete=ok;t.onabort=t.onerror=()=>no(new Error(stale?'stale':'write'));
+ })).catch(e=>{warn=e.message==='stale'?'This shop is open in another tab. Close the other tab, then reload this one. Changes made here are not being saved.':'Changes are NOT being saved on this device. Open the shop in Chrome, or make a backup in Settings now.';render()});
+}
+// One safety copy a day, kept for the last 14 days the shop was opened.
+let copies=[];
+const hasData=s=>s.items.length||s.orders.length||s.look.length||s.people.length||s.bundles.length;
+async function listCopies(){if(!db)return;const k=(await req(kv().getAllKeys())).filter(k=>String(k).startsWith('snap:')).sort().reverse();copies=k}
+async function keepCopy(tail=''){if(!db||!hasData(S))return;await listCopies();const k='snap:'+ymd()+tail;if(tail||!copies.includes(k))await req(kv('readwrite').put(structuredClone(S),k));await listCopies();for(const old of copies.slice(14))await req(kv('readwrite').delete(old));await listCopies()}
+let guarded=false,room='';
+async function askToStay(){try{guarded=await navigator.storage.persisted()||await navigator.storage.persist();const e=await navigator.storage.estimate();const gb=n=>n>1e9?(n/1e9).toFixed(1)+' GB':Math.ceil(n/1e6)+' MB';room=`Using ${gb(e.usage)}. About ${gb(e.quota-e.usage)} free for the app.`}catch{}}
+
+// ---- pictures ----
+const urls=new Map();
+async function picURL(k){if(!urls.has(k))urls.set(k,db?req(pics().get(k+':L')).then(b=>b||req(pics().get(k))).then(b=>b?URL.createObjectURL(b):catPic(k)).catch(()=>null):catPic(k));return urls.get(k)}
+async function putPic(k,blob){if(!db)return;await req(pics('readwrite').put(blob,k));urls.delete(k.replace(':L',''))}
+async function hasPic(k){return db?!!await req(pics().count(k)):false}
+function hydrate(){document.querySelectorAll('[data-pic]').forEach(async el=>{const k=el.dataset.pic;el.removeAttribute('data-pic');const u=await picURL(k);if(u&&el.isConnected){const i=new Image;i.decoding='sync';i.src=u;i.alt='';el.append(i)}})}
+document.addEventListener('error',e=>{if(e.target.tagName==='IMG')e.target.remove()},true);
+// Mana symbols and set symbols come from two small symbol fonts (see symbols.js).
+const TINT={w:'#f9f3cd',u:'#b3d8f2',b:'#c4bab5',r:'#f6ab8c',g:'#a6d3a6'},glyph=k=>MANA[k]?`&#x${MANA[k]};`:'';
+function sym(t){const k=t.toLowerCase(),p=k.split('/'),say=`role="img" aria-label="${esc(t)}"`;
+ if(p.length>1){const q=p.filter(x=>x!=='p');if(p.includes('p'))return`<i class="m" style="--a:${TINT[q[0]]||'#cfc9c3'}" ${say}>${glyph('p')}</i>`;return`<i class="m h" style="--a:${TINT[q[0]]||'#cfc9c3'};--b:${TINT[q[1]]||'#cfc9c3'}" ${say}><b>${glyph(q[0])}</b><b>${glyph(q[1])}</b></i>`}
+ return glyph(k)?`<i class="m" ${TINT[k]?`style="--a:${TINT[k]}"`:''} ${say}>${glyph(k)}</i>`:`{${esc(t)}}`}
+const rich=s=>esc(s).replace(/\{([^{}\s]+)\}/g,(m,t)=>sym(t));
+const setMark=c=>SETS[c]?`<i class="ss" aria-hidden="true">&#x${SETS[c]};</i>`:'';
+const kindOf=i=>(i.text||'').split('\n')[0];
+const faceFlower=i=>/\bLand\b/.test(kindOf(i))?'sunflower':(i.colors||'').length>1?'rose':({W:'daisy',U:'cornflower',B:'moon',R:'poppy',G:'fern'})[i.colors]||'lily';
+const face=i=>`<span class="face" data-flower="${faceFlower(i)}"><b><span>${esc(i.name||'Card')}</span>${i.mana?`<span class="cost">${rich(i.mana)}</span>`:''}</b><span class="win"><i class="posy"></i></span>${kindOf(i)?`<em>${esc(kindOf(i))}</em>`:''}${(i.text||'').includes('\n')?`<span class="rules">${rich(i.text.slice(i.text.indexOf('\n')+1))}</span>`:''}</span>`;
+const pic=(i,tag='button',act='card')=>`<${tag} class="pic" ${tag==='button'?`data-a="${act}" data-id="${i.id}"`:''} aria-label="${esc(i.name)}" ${i.pic?`data-pic="${esc(i.pic)}"`:''}>${face(i)}</${tag}>`;
+const zoomPic=i=>`<div>${pic(i,'button','zoom')}<small style="text-align:center;margin-top:8px">Tap to enlarge</small></div>`;
+
+// ---- Scryfall (only when there is internet) ----
+async function api(path,opt={}){
+ let r;try{r=await fetch(path.startsWith('http')?path:API+path,{...opt,headers:{Accept:'application/json',...opt.headers},signal:AbortSignal.timeout(15000)})}catch(e){throw new Error(`No connection to Scryfall. If other websites work, send Claude this: ${e.name}, ${e.message}, ${location.protocol} ${navigator.onLine?'online':'offline'}, ${navigator.userAgent.match(/(SamsungBrowser|Chrome)\/\d+/g)?.join(' ')||'other browser'}`)}
+ const j=await r.json();if(!r.ok)throw new Error(j.details||'Scryfall error');return j}
+const imgOf=(c,s)=>c.cat?`https://cards.scryfall.io/${s}/front/${c.id[0]}/${c.id[1]}/${c.id}.jpg`:c.image_uris?.[s]||c.card_faces?.[0]?.image_uris?.[s];
+const mktOf=(c,f)=>cents(c.prices?.[{nonfoil:'usd',foil:'usd_foil',etched:'usd_etched'}[f]]);
+const typeOf=c=>c.type_line||c.card_faces?.map(f=>f.type_line).filter(Boolean).join(' // ')||'';
+const textOf=c=>c.cat?c.oracle_text:[typeOf(c),c.oracle_text||c.card_faces?.map(f=>f.oracle_text).join('\n//\n')].filter(Boolean).join('\n');
+const metaOf=c=>{const f=c.card_faces||[];return{mana:c.mana_cost??f.map(x=>x.mana_cost).filter(Boolean).join(' // '),colors:(c.colors||[...new Set(f.flatMap(x=>x.colors||[]))].sort()).join(''),artist:c.artist||f[0]?.artist||'',rar:c.rarity?.[0]||''}};
+async function grab(c){if(await hasPic(c.id+':L'))return;const u=imgOf(c,'large');if(!u)return;try{const r=await fetch(u,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw new Error('picture '+r.status);await putPic(c.id+':L',await r.blob());await req(pics('readwrite').delete(c.id))}catch(e){if(!idx.s.has(c.id)&&!idx.n.has(c.id)&&!await hasPic(c.id))throw e}}
+async function lookup(q){
+ const m=q.trim().match(/^([a-z0-9]{3,6})\s+#?(\d+[a-z★]?)$/i);
+ if(m){try{return[await api(`/cards/${m[1].toLowerCase()}/${encodeURIComponent(m[2])}`)]}catch(e){if(/No connection/.test(e.message))throw e}}
+ const n=await api('/cards/named?fuzzy='+encodeURIComponent(q));let u=`/cards/search?q=${encodeURIComponent('!"'+n.name+'"')}&unique=prints&order=released`,out=[];
+ while(u){await wait(120);const j=await api(u);out=out.concat(j.data);u=j.has_more?j.next_page:null}
+ return out.filter(c=>!c.digital)}
+async function refresh(quiet){
+ quiet=quiet===true;const list=[...S.items,...S.look,...S.intake].filter(i=>i.sid||(i.code&&i.num));if(!list.length&&!quiet)toast('Add a card first.');if(!list.length||U.busy)return;let miss=0,noPic=0;
+ try{for(let k=0;k<list.length;k+=75){
+  U.busy=`Updating ${Math.min(k+75,list.length)} of ${list.length}...`;if(U.side==='seller')render();const part=list.slice(k,k+75);
+  const j=await api('/cards/collection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifiers:part.map(i=>i.sid?{id:i.sid}:{set:i.code.toLowerCase(),collector_number:i.num})})});
+  for(const i of part){const c=j.data.find(c=>i.sid?c.id===i.sid:c.set===i.code.toLowerCase()&&c.collector_number===i.num);if(!c){miss++;continue}
+   if(!i.sid&&!norm(c.name).includes(norm(i.name))){miss++;continue}
+   Object.assign(i,{sid:c.id,name:c.name,set:c.set_name,code:c.set,num:c.collector_number,mkt:mktOf(c,i.fin),text:textOf(c)},metaOf(c));i.pic||=c.id;
+   if(i.pic===c.id)try{await grab(c)}catch{noPic++}}
+  await wait(150)}
+  S.checked=Date.now();if(!quiet)toast(`Market prices updated, best art saved.${miss?` ${miss} not matched.`:''}${noPic?` ${noPic} pictures failed.`:''}`);
+ }catch(e){if(!quiet)toast(e.message)}U.busy='';save();render()}
+
+// ---- every Magic card, saved on this device ----
+let cdb=null,info=null,cat=null,job=null,wake=null;const idx={s:new Map,n:new Map},SIZE={s:['small','small',.0131],n:['normal','sharp',.0867]};
+async function openCat(){const r=indexedDB.open('card-catalog',1);r.onupgradeneeded=()=>['meta','rows','idx','packs'].forEach(n=>r.result.createObjectStore(n));cdb=await req(r);
+ const t=cdb.transaction(['meta','idx']);const a=req(t.objectStore('meta').get('info')),b=req(t.objectStore('idx').getAll());info=await a||null;(await b).forEach(addIdx);if(info&&info.fmt!==2)info=null}
+function addIdx(e){e.ids.forEach((id,i)=>idx[e.size].set(id,[e.key,e.ends[i-1]||0,e.ends[i]]))}
+async function catPic(id){if(cdb)for(const z of['n','s']){const e=idx[z].get(id);if(e){const b=await req(cdb.transaction('packs').objectStore('packs').get(e[0]));if(b)return URL.createObjectURL(b.slice(e[1],e[2],'image/jpeg'))}}return null}
+const verRange=v=>IDBKeyRange.bound([v],[v,[]]);
+let loading=null;
+function loadCat(){return cat||!info?Promise.resolve(cat):loading||=(async()=>{const b=await req(cdb.transaction('rows').objectStore('rows').getAll(verRange(info.ver)));cat=index(b.flat());return cat})().finally(()=>loading=null)}
+// row: id, name, set, number, cents (regular, foil, etched), finish bits, "type\nrules", has picture, date (0 = same as set), mana cost, colors, rarity, artist
+const when=r=>r[10]||info.sets[r[2]]?.[1]||'',newest=(a,b)=>{const x=when(a),y=when(b);return x<y?1:x>y?-1:0};
+function index(rows){const m=new Map;for(const r of rows){let e=m.get(r[1]);if(!e)m.set(r[1],e={name:r[1],k:norm(r[1]),rows:[]});e.rows.push(r)}for(const e of m.values())if(e.rows.length>1)e.rows.sort(newest);return{rows,names:[...m.values()]}}
+const money=v=>v==null?null:v/100;
+const toCard=r=>({cat:true,id:r[0],name:r[1],set:r[2],set_name:info.sets[r[2]]?.[0]||r[2],collector_number:r[3],prices:{usd:money(r[4]),usd_foil:money(r[5]),usd_etched:money(r[6])},finishes:Object.keys(FIN).filter((f,i)=>r[7]&1<<i),oracle_text:r[8],mana_cost:r[11],colors:[...r[12]],rarity:r[13],artist:r[14]});
+function findNames(q){const w=norm(q);if(w.length<2)return[];const ws=w.split(' '),a=[],b=[],c=[];for(const e of cat.names){if(e.k===w||e.k.startsWith(w+' ')&&e.name.toLowerCase().startsWith(q.trim().toLowerCase()+' //'))a.push(e);else if(e.k.startsWith(w))b.push(e);else if(ws.every(x=>e.k.includes(x)))c.push(e)}return[...a,...b.sort((x,y)=>x.k.length-y.k.length),...c.sort((x,y)=>x.k.length-y.k.length)]}
+function byNumber(q){const m=q.trim().match(/^([a-z0-9]{3,6})\s+#?(\S+)$/i);return m?cat.rows.filter(r=>r[2]===m[1].toLowerCase()&&r[3].toLowerCase()===m[2].toLowerCase()):[]}
+async function suggest(){const el=$('find');if(!el||!info)return;await loadCat();if(!$('found')||$('find')!==el)return;prints=[];const n=byNumber(el.value).length?[]:findNames(el.value).slice(0,24);$('found').innerHTML=n.length?`<div class="row" style="margin-top:12px">${n.map(e=>btn('name',esc(e.name),'',`data-n="${esc(e.name)}"`)).join('')}</div>`:''}
+function showFound(l){prints=l;$('found').innerHTML=`<h3>${esc(l[0]?.name||'Nothing found')}</h3>${l.length>1?'<input id="pf" placeholder="Narrow by set name, code or number" aria-label="Narrow printings">':''}<div class="list" id="plist"></div>`;showPrints()}
+function prog(t){if(job)job.text=t;document.querySelectorAll('.cprog').forEach(e=>e.textContent=t)}
+async function awake(){try{wake=await navigator.wakeLock?.request('screen')}catch{}}
+document.addEventListener('visibilitychange',()=>{if(job&&!document.hidden)awake()});
+async function run(f){if(job)return;job={text:'Starting...',stop:false};if(U.side==='seller')render();awake();let m;try{m=await f()}catch(e){m=e.name==='QuotaExceededError'?'This tablet is out of space for the app. What was saved so far is kept.':/fetch|network|connection/i.test(e.message)?'The connection dropped. What was saved is kept. Tap the button again to continue.':'Stopped: '+e.message}job=null;wake?.release?.().catch(()=>{});wake=null;if(U.side==='seller'){render();toast(m)}}
+async function storeCatalog(rows,sets,date){
+ if(rows.length<9e4)throw new Error('the card file was incomplete, so nothing was changed');
+ prog('Saving cards...');const ver=Date.now(),old=info?.ver,clean=cdb.transaction('rows','readwrite').objectStore('rows');
+ await req(old?clean.delete(IDBKeyRange.lowerBound([old,[]],true)):clean.clear());
+ for(let i=0;i<rows.length;i+=5000){await req(cdb.transaction('rows','readwrite').objectStore('rows').put(rows.slice(i,i+5000),[ver,i]));await wait(0)}
+ const now={fmt:2,ver,sets,count:rows.length,pics:rows.filter(r=>r[9]).length,date},t=cdb.transaction(['meta','rows'],'readwrite');t.objectStore('meta').put(now,'info');if(old)t.objectStore('rows').delete(verRange(old));await settled(t);
+ info=now;cat=index(rows);await fromCatalog();return`${rows.length.toLocaleString()} cards and their prices are saved on this device.`}
+// Fill in prices, artist and mana cost for the shop's own cards.
+async function fromCatalog(){await loadCat();if(!cat)return;const m=new Map(cat.rows.map(r=>[r[0],r])),newer=Date.parse(info.date)>S.checked;let n=0;for(const i of[...S.items,...S.look,...S.intake]){const r=m.get(i.sid);if(!r)continue;const c=toCard(r);if(newer)i.mkt=mktOf(c,i.fin);Object.assign(i,metaOf(c));n++}if(newer&&n)S.checked=Date.parse(info.date);if(n)save()}
+// The card list that comes with the app (about 7 MB).
+async function bundled(){
+ const el=$('cards');let blob;prog('Getting the card list ready...');
+ if(el)blob=await(await fetch('data:application/octet-stream;base64,'+el.textContent.trim())).blob();
+ else{const r=await fetch('catalog/cards.json.gz',{cache:'no-store'});if(!r.ok)throw new Error('card list error '+r.status);const rd=r.body.getReader(),parts=[];let got=0;for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;prog(`Card list: ${Math.min(99,Math.round(got/catBytes*100))}%`)}blob=new Blob(parts)}
+ const h=new Uint8Array(await blob.slice(0,2).arrayBuffer());prog('Unpacking cards...');await wait(0);
+ const j=await new Response(h[0]===31&&h[1]===139?blob.stream().pipeThrough(new DecompressionStream('gzip')):blob).json();
+ return storeCatalog(j.cards,j.sets,catDate)}
+async function getCards(){
+ const b=(await api('/bulk-data')).data.find(d=>d.type==='default_cards');
+ if(catDate>(info?.date||'')&&Date.parse(b.updated_at)-Date.parse(catDate)<1296e5)return bundled();
+ const res=await fetch(b.jsonl_download_uri);if(!res.ok)throw new Error('Scryfall download error '+res.status);
+ let got=0,buf='',last=0;const rows=[],sets={},count=new TransformStream({transform(c,k){got+=c.byteLength;k.enqueue(c)}});
+ const rd=res.body.pipeThrough(count).pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
+ const take=l=>{if(!l.trim())return;const c=JSON.parse(l);if(c.digital||!c.games?.includes('paper'))return;const s=sets[c.set]||=[c.set_name,c.released_at],P=c.prices,x=metaOf(c);rows.push([c.id,c.name,c.set,c.collector_number,cents(P.usd),cents(P.usd_foil),cents(P.usd_etched),Object.keys(FIN).reduce((t,f,i)=>t|(c.finishes.includes(f)?1<<i:0),0),textOf(c),+!!imgOf(c,'small'),c.released_at===s[1]?0:c.released_at,x.mana,x.colors,x.rar,x.artist])};
+ for(;;){const{done,value}=await rd.read();if(done)break;if(job.stop){rd.cancel();return'Stopped. The old card list is unchanged.'}buf+=value;const p=buf.split('\n');buf=p.pop();p.forEach(take);if(Date.now()-last>300){last=Date.now();prog(`Cards and prices: ${Math.round(got/b.compressed_size*100)}%`);await wait(0)}}
+ take(buf);return storeCatalog(rows,sets,b.updated_at)}
+async function getPics(z){
+ await loadCat();const todo=cat.rows.filter(r=>r[9]&&!idx[z].has(r[0])).sort(newest),all=info.pics;let bad=0,t0=Date.now(),n0=idx[z].size;
+ for(let i=0;i<todo.length&&!job.stop;i+=96){
+  const part=todo.slice(i,i+96),got=[];let k=0;
+  await Promise.all(Array.from({length:12},async()=>{while(k<part.length&&!job.stop){const id=part[k++][0];try{const r=await fetch(imgOf({cat:true,id},SIZE[z][0]),{signal:AbortSignal.timeout(30000),cache:'no-store'});if(r.ok)got.push([id,await r.blob()])}catch{}}}));
+  if(got.length){let e=0;const rec={key:z+uid(),size:z,ids:got.map(g=>g[0]),ends:got.map(g=>e+=g[1].size)},t=cdb.transaction(['packs','idx'],'readwrite');t.objectStore('packs').put(new Blob(got.map(g=>g[1])),rec.key);t.objectStore('idx').put(rec,rec.key);await settled(t);addIdx(rec);got.forEach(g=>urls.delete(g[0]))}
+  if(job.stop)break;bad+=part.length-got.length;if(got.length<part.length/2)throw new Error('connection');
+  const done=idx[z].size,min=Math.round((all-done)/((done-n0)/(Date.now()-t0))/6e4);prog(`Pictures: ${done.toLocaleString()} of ${all.toLocaleString()}, about ${min>90?Math.round(min/60)+' hours':min+' minutes'} left`)}
+ return job.stop?'Paused. Your pictures so far are saved.':bad?`Done, but ${bad} pictures failed. Tap again to retry them.`:'Every picture is saved.'}
+
+// ---- shop rules ----
+const item=id=>S.items.find(i=>i.id===id),look=id=>S.look.find(i=>i.id===id),lookSub=i=>i.any?'Any printing':[i.set,i.num&&'#'+i.num,FIN[i.fin]].filter(Boolean).join(' · '),bundle=id=>S.bundles.find(b=>b.id===id),binder=id=>S.binders.find(b=>b.id===id);
+const flowerOf=b=>b.flower||FLOWERS[Math.max(0,S.binders.indexOf(b))%FLOWERS.length][0];
+const clothOf=b=>/^#[0-9a-f]{6}$/i.test(b.cloth)?`style="--cloth:${b.cloth};--cloth2:color-mix(in srgb,${b.cloth} 70%,#000)"`:'';
+const openOrders=()=>S.orders.filter(o=>o.status==='open');
+const held=(k,id)=>sum(openOrders(),o=>sum(o.lines.filter(l=>l.k===k&&l.id===id),l=>l.qty));
+const avail=(k,id)=>Math.max(0,((k==='i'?item(id):bundle(id))?.qty||0)-held(k,id));
+const sub=i=>[i.set,i.num&&'#'+i.num,FIN[i.fin],i.cond].filter(Boolean).join(' · ');
+const spot=i=>i.bin==='home'?'In storage':`${binder(i.bin)?.name}, page ${i.page}, pocket ${i.slot}`;
+const taken=(bin,page,slot,not)=>S.items.find(i=>i.id!==not&&i.qty>0&&i.bin===bin&&i.page===page&&i.slot===slot);
+function free(bin){const b=binder(bin);for(let p=1;;p++)for(let s=1;s<=b.cols*b.rows;s++)if(!taken(bin,p,s))return{page:p,slot:s}}
+function cartLines(){return Object.entries(cart).filter(([,n])=>n>0).map(([key,qty])=>{const k=key[0],id=key.slice(2),x=k==='i'?item(id):bundle(id);return x&&{k,id,qty,name:x.name,sub:k==='i'?sub(x):x.what,price:x.price,cost:x.cost??null,bin:x.bin||'',spot:k==='i'?spot(x):x.kind==='pack'?'Sealed pack':'Bundle'}}).filter(Boolean)}
+const dealText=d=>d.type==='spend'?`${d.pct}% off when you spend ${usd(d.min)}`:`${d.type==='nfor'?`Any ${d.n} for ${usd(d.price)}`:`Buy ${d.n-1}, get the cheapest one free`}${d.bin?' from '+(binder(d.bin)?.name||'a removed binder'):''}${d.cap?` (cards up to ${usd(d.cap)})`:''}`;
+function dealOff(d,lines){
+ const s=sum(lines,l=>l.qty*l.price);
+ if(d.type==='spend')return{off:s>=d.min?Math.round(s*d.pct/100):0,hint:s&&s<d.min?`Spend ${usd(d.min-s)} more for ${d.pct}% off`:''};
+ const u=lines.filter(l=>l.k==='i'&&(!d.bin||l.bin===d.bin)&&(!d.cap||l.price<=d.cap)).flatMap(l=>Array(l.qty).fill(l.price)).sort((a,b)=>b-a);
+ let off=0;for(let k=0;k+d.n<=u.length;k+=d.n){const g=u.slice(k,k+d.n);off+=d.type==='nfor'?Math.max(0,sum(g,x=>x)-d.price):g[d.n-1]}
+ const left=u.length%d.n;return{off,hint:left?`Add ${d.n-left} more: ${dealText(d)}`:''}}
+function totals(lines){const s=sum(lines,l=>l.qty*l.price);let best=null,hint='';for(const d of S.deals.filter(d=>d.on)){const r=dealOff(d,lines);if(r.off>(best?.off||0))best={name:d.name,off:r.off};hint||=r.hint}return{s,best,hint:best?'':hint,total:s-(best?.off||0)}}
+const pctOf=(l,k)=>Math.round(l.mkt*S.rates[k]/100),tradeSum=k=>sum(S.draft,l=>l.qty*pctOf(l,k));
+const dayOf=t=>{const d=new Date(t);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()};
+const packCodes=new Map;
+function packCode(name){if(!info)return'';if(!packCodes.has(name)){const w=norm(name);let hit='';for(const[c,[n]]of Object.entries(info.sets)){const k=norm(n);if(k===w||k==='the '+w||'the '+k===w){hit=c;break}}packCodes.set(name,hit)}return packCodes.get(name)}
+
+// ---- shared bits of the screen ----
+const PATH={home:'M3 11.5 12 4l9 7.5M6 10v9.5h12V10',search:'M11 4.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM16 16l4.5 4.5',lock:'M7 10.5h10a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 18v-6A1.5 1.5 0 0 1 7 10.5zM8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5',cart:'M4 10h16l-1.6 9.5H5.6zM8 10l3-6M16 10l-3-6',orders:'M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15l-3-2-3.5 2-3.5-2-3 2V5A1.5 1.5 0 0 1 7 3.5zM9 8.5h6M9 12.5h6',cards:'M10 4h7a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 17 18h-7a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 10 4zM8.5 7 6 7.6a1.5 1.5 0 0 0-1.1 1.8L7.5 20',trades:'M4 8.5h15L15.5 5M20 15.5H5L8.5 19',binders:'M5 4.5h11.5a2 2 0 0 1 2 2v13H7a2 2 0 0 1-2-2zM8.7 4.5v15M12 9h3.5',packs:'M6 3.5h12v17H6zM6 7h12M6 17h12M12 9.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4z',look:'M12 20S4 15 4 9.2A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 8 2.2C20 15 12 20 12 20z',deals:'M3.5 12.5V5A1.5 1.5 0 0 1 5 3.5h7.5l8 8-8.5 8.5zM8 8h.01',buyers:'M12 4.2a3.8 3.8 0 1 1 0 7.6 3.8 3.8 0 0 1 0-7.6zM4.5 20c.6-4 3.6-6 7.5-6s6.9 2 7.5 6',stats:'M5 20v-8M12 20V4M19 20v-5',all:'M12 4v10M8 10.5l4 4 4-4M5 19.5h14',settings:'M4 7h8.5M17.5 7H20M4 17h2.5M11.5 17H20M15 4.7a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6zM9 14.7a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6z',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',plus:'M12 5.5v13M5.5 12h13',tick:'M5 12.5l4.5 4.5L19 7.5'};
+const ic=n=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATH[n]}"/></svg>`;
+const btn=(a,t,c='',x='')=>`<button class="${c}" data-a="${a}" ${x}>${t}</button>`;
+const bloom='<i class="bloom"></i>',emblem=()=>S.logo?`<span class="pic logo" data-pic="${esc(S.logo)}"></span>`:bloom;
+const blank=(flower,title,text,more='')=>`<div class="blank" data-flower="${flower}"><i class="posy"></i><h3 style="margin:6px 0 0">${title}</h3><p class="soft">${text}</p>${more}</div>`;
+const packet=b=>b.pic?pic(b,'div'):`<div class="packet" data-flower="${b.flower||FLOWERS[(S.bundles.filter(x=>x.kind==='pack').indexOf(b)*3+4)%9][0]}"><b ${b.name.length>12?'class="long"':''}>${esc(b.name)}</b>${setMark(packCode(b.name))||`<i class="ss">${bloom}</i>`}<span class="kind">${esc(b.what)}</span><i class="posy"></i></div>`;
+const bouquet=b=>b.pic?pic(b,'div'):`<div class="bouquet" data-flower="${b.flower||FLOWERS[(S.bundles.filter(x=>x.kind!=='pack').indexOf(b)*4+4)%9][0]}"><i class="posy"></i></div>`;
+async function applyLook(){const l=S.theme||(dark.matches?'moon':'meadow');root.dataset.look=l;try{localStorage.look=l}catch{}document.querySelector('meta[name=theme-color]').content=getComputedStyle(root).getPropertyValue('--band').trim();const u=S.scene&&await picURL(S.scene);if(u)root.style.setProperty('--scene',`url(${u})`);else root.style.removeProperty('--scene')}
+dark.addEventListener('change',()=>applyLook());
+
+// ---- buyer side ----
+const tagUsd=c=>c%100?usd(c):'$'+c/100;
+const price=(i,extra='')=>`<b class="tagp">${tagUsd(i.price)}${extra}</b>`;
+const foil=i=>i.fin&&i.fin!=='nonfoil'?`<span class="foil">${FIN[i.fin]}</span>`:'';
+function buyBtn(i,small){if(i.bin==='home')return btn('want',wants.has(i.id)?'Asked for':'Ask me to bring it',wants.has(i.id)?'':'go',`data-id="${i.id}"`);const n=cart['i:'+i.id]||0,left=avail('i',i.id)-n,say=left>0?(n?`Add (${n})`:'Add'):n?'All in cart':'On hold';
+ return btn('add',small?(left>0?ic('plus'):n?ic('tick'):'–')+(n?`<i>${n}</i>`:''):say,'pk'+(small?' plus':''),`data-k="i:${i.id}" aria-label="${esc(say+' '+i.name)}" ${left>0?'':'disabled'}`)}
+const good=i=>`<article class="good">${pic(i)}<b>${esc(i.name)}</b><small>${setMark(i.code)}${esc([i.set,i.cond].filter(Boolean).join(' · '))} ${foil(i)}</small><div class="tag">${price(i,i.qty>1?`<small>×${i.qty}</small>`:'')}${buyBtn(i,i.bin!=='home')}</div></article>`;
+const mini=i=>`<article class="mini">${pic(i)}<div class="tag">${price(i)}${buyBtn(i,true)}</div></article>`;
+const bTile=b=>{const n=cart['b:'+b.id]||0,l=avail('b',b.id)-n;return`<article class="good">${b.kind==='pack'?packet(b):bouquet(b)}<b>${esc(b.name)}</b><small>${esc(b.what)}</small><div class="tag">${price(b)}${btn('add',l>0?(n?`Add (${n})`:'Add'):n?'All in cart':'On hold','pk',`data-k="b:${b.id}" ${l>0?'':'disabled'}`)}</div></article>`};
+const haveBtn=i=>btn('have',haves.has(i.id)?'Told seller ✓':'I have this',haves.has(i.id)?'':'pk',`data-id="${i.id}"`);
+const wantTile=i=>`<article class="good want">${pic(i,'button','lookcard')}<b>${esc(i.name)}</b><small>${esc(lookSub(i))}${i.qty>1?` · need ${i.qty}`:''}</small>${i.offer!=null?`<small><b>I'll give up to ${usd(i.offer)}</b></small>`:''}<div class="tag">${haveBtn(i)}</div></article>`;
+const hits=(q,l)=>{const w=norm(q).split(' ');return l.filter(i=>{const t=norm([i.name,i.set,i.code,i.num,i.text].join(' '));return w.every(x=>t.includes(x))})};
+const find=ph=>`<label class="find">${ic('search')}<input id="q" type="search" placeholder="${ph}" aria-label="${ph}" value="${esc(U.q)}" autocomplete="off"></label>`;
+const more=n=>n>U.show?`<div class="row" style="justify-content:center">${btn('more','Show more')}</div>`:'';
+// The front of a binder: a flower, a cloth color, and a window with card art or the seller's own photo.
+function cover(b,tag='button'){const m=S.items.filter(i=>i.bin===b.id&&i.qty>0),n=sum(m,i=>i.qty),art=!b.art||b.art==='card'?m.filter(i=>i.pic&&i.artist).sort((x,y)=>y.price-x.price)[0]:null,own=b.art==='photo'&&(b.src||b.pic);
+ return`<div><${tag} class="cover" ${tag==='button'?`data-a="btab" data-t="${b.id}"`:''} data-flower="${flowerOf(b)}" ${clothOf(b)}><span><b>${esc(b.name)}</b><small>${n} card${n===1?'':'s'}</small></span>${art?`<span class="art" data-pic="${esc(art.pic)}"></span>`:own?`<span class="art own" ${b.src?'':`data-pic="${esc(b.pic)}"`}>${b.src?`<img src="${esc(b.src)}" alt="">`:''}</span>`:''}<i class="posy"></i></${tag}>${art?`<small class="credit">Art: ${esc(art.artist)}</small>`:''}</div>`}
+const stocked=()=>S.binders.filter(b=>S.items.some(i=>i.bin===b.id&&i.qty>0));
+const fine='<p class="foot">Card pictures and market prices come from Scryfall. Card names, art and symbols belong to Wizards of the Coast. This shop is not made or endorsed by either one.</p>';
+function front(){
+ const packs=S.bundles.filter(b=>b.kind==='pack'&&b.qty>0),bund=S.bundles.filter(b=>b.kind!=='pack'&&b.qty>0),deals=S.deals.filter(d=>d.on),out=S.items.filter(i=>i.qty>0&&i.bin!=='home').sort((a,b)=>b.added-a.added),home=S.items.filter(i=>i.qty>0&&i.bin==='home'),bs=stocked();
+ const h=(t,k,all)=>`<h2>${bloom}<span>${t}</span>${all?btn('btab','See all','',`data-t="${k}" style="margin-left:auto;font:800 16px Nunito"`):''}</h2>`;
+ return`<div class="hero"><div class="sign"><div class="name">${S.logo?emblem():''}<h1 ${S.shop.length>14?'class="long"':''}>${esc(S.shop)}</h1></div>${S.tag?`<p>${esc(S.tag)}</p>`:''}${btn('seek',ic('search')+'Find a card','seek')}</div>${btn('lock',ic('lock')+'Seller','key')}</div>${warn?`<div class="warn">${esc(warn)}</div>`:''}<main class="front">
+ <section>${bs.length?h('Open a binder')+`<div class="strip" data-keep="bind">${bs.map(b=>cover(b)).join('')}</div>`:blank('daisy','The shop is being stocked','Check back soon for cards.')}</section>
+ ${deals.length||bund.length?`<section>${h('Deals and bundles','deals',bund.length>4)}<div class="strip" data-keep="deal">${deals.map((d,n)=>`<article class="ticket" data-flower="${FLOWERS[(n*2+3)%9][0]}"><span><b>${esc(d.name)}</b><small>${esc(dealText(d))}</small></span><i class="posy"></i></article>`).join('')}${bund.map(b=>`<div style="width:168px">${bTile(b)}</div>`).join('')}</div></section>`:''}
+ ${out.length>3?`<section>${h('New in the shop')}<div class="strip" data-keep="new">${out.slice(0,16).map(mini).join('')}</div></section>`:''}
+ ${packs.length?`<section>${h('Sealed packs','packs',packs.length>5)}<div class="strip" data-keep="pack">${packs.map(b=>`<div style="width:172px">${bTile(b)}</div>`).join('')}</div></section>`:''}
+ ${S.look.length?`<section>${h("Cards I'm looking for",'look',true)}<div class="strip" data-keep="want">${S.look.slice(0,14).map(i=>`<div style="width:158px">${wantTile(i)}</div>`).join('')}</div></section>`:''}
+ ${home.length?`<section>${btn('btab',`${bloom}<span>${home.length} more card${home.length===1?'':'s'} in storage<small>Ask for one and I can bring it next time</small></span>${ic('right')}`,'long','data-t="home"')}</section>`:''}${fine}</main>${cartBox(true)}`}
+function shelf(){
+ if(U.q.trim()){const r=hits(U.q,S.items.filter(i=>i.qty>0));return r.length?`<div class="goods">${r.slice(0,U.show).map(good).join('')}</div>${more(r.length)}`:blank('daisy','Not in stock right now','Try part of the name, or ask me about it.')}
+ if(U.btab==='find')return blank('daisy','What are you looking for?','Type part of a card name, a set, or a word from its text.');
+ if(U.btab==='deals'){const d=S.deals.filter(d=>d.on),b=S.bundles.filter(b=>b.qty>0&&b.kind!=='pack');return d.length||b.length?`<div class="row" style="margin-top:12px">${d.map(d=>`<div class="ticket"><b>${esc(d.name)}</b><small>${esc(dealText(d))}</small></div>`).join('')}</div><div class="goods">${b.map(bTile).join('')}</div>`:blank('rose','No deals right now','Check back soon.')}
+ if(U.btab==='packs'){const l=S.bundles.filter(b=>b.qty>0&&b.kind==='pack');return l.length?`<div class="goods">${l.map(bTile).join('')}</div>`:blank('sunflower','No sealed packs right now','Check back soon.')}
+ if(U.btab==='look')return S.look.length?`<p class="soft">If you have one of these to sell or trade, tap I have this.</p><div class="goods">${S.look.map(wantTile).join('')}</div>`:blank('cornflower','Nothing on the list yet','Show me what you have anyway.');
+ const r=S.items.filter(i=>i.bin==='home'&&i.qty>0).sort((a,b)=>a.name.localeCompare(b.name));return r.length?`<p class="soft">These cards are in storage. Ask for one and I can bring it next time.</p><div class="goods">${r.slice(0,U.show).map(good).join('')}</div>${more(r.length)}`:blank('fern','Nothing listed yet','Everything I have is in the binders.')}
+// A binder page looks like the real one: page 1 sits on the right, across from the inside cover.
+// Wide 12-pocket pages get the whole screen, so their prices stay readable.
+const pair=b=>two.matches&&b.cols<4,spread=b=>pair(b)?[U.pg-U.pg%2,U.pg-U.pg%2+1]:[U.pg];
+const lastPage=b=>Math.max(1,...S.items.filter(i=>i.bin===b.id&&i.qty>0).map(i=>i.page));
+function book(b){
+ const mine=S.items.filter(i=>i.bin===b.id&&i.qty>0),last=lastPage(b);U.pg=Math.min(Math.max(1,U.pg),last);const show=spread(b),n=sum(mine,i=>i.qty),deals=S.deals.filter(d=>d.on&&(!d.bin||d.bin===b.id)&&d.type!=='spend');
+ const pocket=(p,s)=>{const i=mine.find(i=>i.page===p&&i.slot===s);return i?`<div class="pocket"><div class="slot">${pic(i)}</div><div class="tag">${price(i,i.qty>1?`<small>×${i.qty}</small>`:'')}${foil(i)}${buyBtn(i,true)}</div></div>`:`<div class="pocket none"><i class="pressed" style="--n:${(p*5+s*3)%8}"></i></div>`};
+ const leaf=p=>p<1?`<div class="leafp plate"><i class="posy"></i><h2>${esc(b.name)}</h2><p>${n} card${n===1?'':'s'} on ${last} page${last===1?'':'s'}</p>${deals.slice(0,2).map(d=>`<div class="deal">${esc(d.name)}: ${esc(dealText(d))}</div>`).join('')}<p class="soft">Tap a card to see it up close. Tap the plus to put it in your cart.</p></div>`
+  :p>last?`<div class="leafp plate"><i class="posy"></i><h2>That's the last page</h2><div class="row">${stocked().filter(x=>x!==b).slice(0,4).map(x=>btn('btab','Open '+esc(x.name),'go',`data-t="${x.id}"`)).join('')}${btn('btab','Back to the front','',`data-t="front"`)}</div></div>`
+  :`<div class="leafp" style="--c:${b.cols};--r:${b.rows}">${Array.from({length:b.cols*b.rows},(_,s)=>pocket(p,s+1)).join('')}</div>`;
+ const t=U.turn;U.turn='';
+ return`<section class="book ${pair(b)?'two':''} ${t}" data-flower="${flowerOf(b)}" ${clothOf(b)}>${btn('pg',ic('left'),'turn b',`data-d="-1" aria-label="Previous page" ${show[0]<=1?'disabled':''}`)}${show.map(leaf).join('')}${btn('pg',ic('right'),'turn n',`data-d="1" aria-label="Next page" ${show.at(-1)>=last?'disabled':''}`)}</section>`}
+function cartBox(float){
+ const L=cartLines(),t=totals(L),n=sum(L,l=>l.qty),W=[...wants].map(item).filter(Boolean),any=L.length||W.length||haves.size;if(float&&!any)return'';
+ return`<aside class="cart ${float?'float':''} ${U.open?'open':''}" data-keep="cart">${btn('peek',`<span>${ic('cart')}Your cart${n?` · ${n}`:''}</span><span>${usd(t.total)}</span>`,'peek')}<div class="in"><h2>Your cart</h2>${L.map(l=>`<div class="line"><div class="row between"><b>${esc(l.name)}</b><b>${usd(l.qty*l.price)}</b></div><small>${esc(l.sub)}</small><div class="step">${btn('dec','−','',`data-k="${l.k}:${l.id}" aria-label="One less"`)}<b>${l.qty}</b>${btn('add','+','',`data-k="${l.k}:${l.id}" aria-label="One more" ${l.qty<avail(l.k,l.id)?'':'disabled'}`)}</div></div>`).join('')||`<div class="none" data-flower="${binder(U.btab)?flowerOf(binder(U.btab)):'daisy'}"><i class="posy"></i><span class="soft">Tap the plus on any card.</span></div>`}
+ ${W.length?`<h3>Bring next time</h3>${W.map(i=>`<div class="row between"><span>${esc(i.name)}</span>${btn('want','Remove','',`data-id="${i.id}"`)}</div>`).join('')}`:''}
+ ${haves.size?`<h3>You have for me</h3>${[...haves].map(look).filter(Boolean).map(i=>`<div class="row between"><span>${esc(i.name)}</span>${btn('have','Remove','',`data-id="${i.id}"`)}</div>`).join('')}`:''}
+ ${t.best?`<div class="deal">${esc(t.best.name)}: −${usd(t.best.off)}</div>`:t.hint?`<div class="deal">${esc(t.hint)}</div>`:''}
+ <div class="row between" style="margin:12px 0"><span class="pr">Total</span><span class="pr">${usd(t.total)}</span></div>
+ <label>Nickname for rewards (optional)<input id="nick" value="${esc(U.nick)}" autocomplete="off" maxlength="40"></label>
+ <button class="pk" style="width:100%;margin-top:12px" data-a="ready" ${any?'':'disabled'}>I'm ready</button></div></aside>`}
+function buyer(){
+ const b=binder(U.btab),q=U.q.trim();if(!b&&!['front','find','deals','packs','look','home'].includes(U.btab))U.btab='front';if(U.btab==='front'&&!q)return front();
+ const open=b&&!q,p=open?(U.pg=Math.min(Math.max(1,U.pg),lastPage(b)),spread(b).filter(p=>p>0&&p<=lastPage(b))):[],tabs=[['front','Front of shop'],...stocked().map(b=>[b.id,b.name]),...(S.bundles.some(b=>b.kind==='pack'&&b.qty>0)?[['packs','Sealed packs']]:[]),['deals','Deals and bundles'],['look','Cards I want'],['home','In storage']];
+ return`<header class="bar"><button class="brand" data-a="btab" data-t="front" aria-label="Front of the shop">${emblem()}<span>${esc(S.shop)}</span></button>${open?`<button class="where" data-a="places"><b>${esc(b.name)}</b><small>Page${p.length>1?'s':''} ${p.join(' and ')} of ${lastPage(b)}</small></button>`:''}${find('Find a card')}${btn('lock',ic('lock')+'<span>Seller</span>')}</header>${warn?`<div class="warn">${esc(warn)}</div>`:''}
+ ${open?'':`<div class="chips" data-keep="chips">${tabs.map(([k,n])=>btn('btab',esc(n),'',`data-t="${k}" aria-pressed="${!q&&U.btab===k}"`)).join('')}</div>`}<main class="shop"><section>${open?book(b):shelf()}</section>${cartBox()}</main>`}
+
+// ---- seller side ----
+const binOpts=(v,any)=>`${any?`<option value="">${any}</option>`:''}${S.binders.map(b=>`<option value="${b.id}" ${v===b.id?'selected':''}>${esc(b.name)}</option>`).join('')}${any?'':`<option value="home" ${v==='home'?'selected':''}>In storage</option>`}`;
+const ago=t=>{const d=Math.floor((Date.now()-t)/864e5);return!t?'never':d<1?'today':d<2?'yesterday':d+' days ago'};
+const meter=p=>{const n=Math.min(10,Math.floor(p.pts/S.loyal.need*10));return`<svg class="meter" viewBox="-50 -50 100 100" aria-hidden="true">${Array.from({length:10},(_,i)=>`<path ${i<n?'class="on"':''} d="M0 -12C-13 -22 -12 -44 0 -48C12 -44 13 -22 0 -12Z" transform="rotate(${i*36})"/>`).join('')}<circle r="11"/></svg>`};
+function starter(){
+ const listed=!!info,steps=[
+  [listed,'<b>Card list for offline search</b><small>'+(listed?`${info.count.toLocaleString()} Magic cards are saved on this tablet.`:job?`<span class="cprog">${esc(job.text)}</span>`:'Every Magic card ever printed, about 7 MB. Needs internet once.')+'</small>',job?'':btn('bundled','Download','go')],
+  ...(WEB?[[installed(),'<b>Put the shop on your home screen</b><small>It gets its own icon, opens full screen and works with no internet.</small>',btn('install','Add to home screen','go')]]:[]),
+  [!!S.pin,'<b>Name your shop and set a PIN</b><small>The PIN keeps buyers out of this side.</small>',btn('tab','Open Settings','go','data-t="settings"')],
+  [S.items.length>0,'<b>Add your first card</b><small>Or bring everything over from a backup file, in Settings.</small>',btn('new','Add a card','go')+btn('sample','Load samples')]];
+ return steps.every(s=>s[0])?'':`<div class="box"><h2>Get your shop ready</h2><ul class="steps">${steps.map(([ok,t,b],n)=>`<li class="${ok?'ok':''}"><span class="tick">${ok?ic('tick'):n+1}</span><span>${t}</span>${ok?'':`<span class="row">${b}</span>`}</li>`).join('')}</ul></div>`}
+const T={
+orders(){const o=openOrders(),done=S.orders.filter(o=>o.status!=='open').slice(-30).reverse();return`<h2>Waiting orders</h2>${o.map(o=>`<div class="box row between"><div><b>Order ${o.n}${o.nick?' · '+esc(o.nick):''}</b><small>${sum(o.lines,l=>l.qty)} items${o.wants.length?` · ${o.wants.length} to bring`:''}${o.haves?.length?` · has ${o.haves.length} you want`:''}</small></div><span class="pr">${usd(o.total)}</span>${btn('order','Open','pk',`data-n="${o.n}"`)}</div>`).join('')||blank('daisy','No orders waiting',"When a buyer taps I'm ready, their order shows up here.")}<h3>Finished</h3>${done.map(o=>`<div class="line row between"><span>Order ${o.n} · ${new Date(o.doneAt).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})}</span><b>${o.status==='sold'?usd(o.total):'Canceled'}</b>${btn('order','View','',`data-n="${o.n}"`)}</div>`).join('')||'<p class="soft">None yet.</p>'}`},
+cards(){const l=(U.aq.trim()?hits(U.aq,S.items):S.items).slice().reverse();return`${starter()}<div class="row"><div class="grow"><input id="aq" type="search" placeholder="Search your cards, or any Magic card" aria-label="Search your cards, or any Magic card" value="${esc(U.aq)}"></div>${btn('new','Add a card','pk')}${btn('refresh',U.busy||'Update prices and art','go',U.busy?'disabled':'')}</div><p class="soft">${S.items.length} entries, ${sum(S.items,i=>i.qty)} cards. ${S.checked?'Market prices from '+new Date(S.checked).toLocaleDateString():''}</p>
+ ${U.aq.trim()?`<div class="deal row between"><span>${l.length?'Need a different card?':'You haven\'t added this one yet.'}</span>${btn('lookany',`Look up "${esc(U.aq.trim())}"`,'pk')}</div>`:''}
+ <div class="list">${l.slice(0,U.show).map(i=>`<article class="tile">${pic(i,'div')}<div><b>${esc(i.name)}</b><small>${setMark(i.code)}${esc(sub(i))}</small><small>${esc(spot(i))}</small><small>Market ${i.mkt==null?'unknown':usd(i.mkt)}</small><div class="row between"><b>${i.qty?`${i.qty} × ${usd(i.price)}`:'Sold out'}</b>${btn('edit','Edit','',`data-id="${i.id}"`)}</div></div></article>`).join('')}</div>${more(l.length)}`},
+binders(){return`<div class="row between"><h2>Binders</h2>${btn('newbinder','New binder','pk')}</div>${S.binders.map((b,n)=>{const m=S.items.filter(i=>i.bin===b.id&&i.qty>0);return`<div class="box thing"><div class="cover" data-flower="${flowerOf(b)}" ${clothOf(b)}><i class="posy"></i></div><div class="grow"><b>${esc(b.name)}</b><small>${b.cols*b.rows} pockets a page · ${sum(m,i=>i.qty)} cards · ${usd(sum(m,i=>i.qty*i.price))}</small></div><span class="row">${n?btn('upbinder','Move up','',`data-id="${b.id}"`):''}${btn('editbinder','Edit and design','go',`data-id="${b.id}"`)}</span></div>`}).join('')}<p class="soft">Each card keeps its page and pocket, so the screen can match the real binder. Buyers see binders once they have a card in them.</p>`},
+deals(){const bl=S.bundles.filter(b=>b.kind!=='pack');return`<div class="row between"><h2>Deals</h2>${btn('deal','New deal','pk')}</div><p class="soft">The one best deal is taken off each cart by itself. Deals don't add together.</p>${S.deals.map(d=>`<div class="box row between"><div><b>${esc(d.name)}</b><small>${esc(dealText(d))}</small></div><span class="row">${btn('dealon',d.on?'On':'Off',d.on?'go':'',`data-id="${d.id}"`)}${btn('deal','Edit','',`data-id="${d.id}"`)}</span></div>`).join('')||blank('rose','No deals yet','Try something like any 5 for $4 to move cheaper cards faster.')}
+ <div class="row between" style="margin-top:28px"><h2>Bundles</h2>${btn('bundle','New bundle','pk')}</div><p class="soft">A bundle is a pack you made up, with its own price and count. Take its cards out of your card list so they aren't counted twice.</p>${bl.map(b=>`<div class="box thing">${bouquet(b)}<div class="grow"><b>${esc(b.name)}</b><small>${esc(b.what)}</small></div><b>${b.qty} × ${usd(b.price)}</b>${btn('bundle','Edit','',`data-id="${b.id}"`)}</div>`).join('')}`},
+trades(){const w=n=>S.look.find(x=>norm(x.name)===norm(n));return`<div class="row between"><h2>Trade-in</h2>${btn('newtrade','Add their card','pk')}</div><p class="soft">Offers are ${S.rates.trade}% of market for credit and ${S.rates.cash}% for cash. Market prices are for near mint cards, so lower the value for played ones.</p>
+ ${S.draft.map((l,n)=>`<div class="box thing">${pic(l,'div')}<div class="grow"><b>${l.qty} × ${esc(l.name)}</b><small>${esc(sub(l))}</small><small>Value ${usd(l.mkt)} each</small>${w(l.name)?`<small><b>On your want list${w(l.name).offer!=null?`, up to ${usd(w(l.name).offer)}`:''}</b></small>`:''}</div><div>Credit <b>${usd(l.qty*pctOf(l,'trade'))}</b><small>Cash ${usd(l.qty*pctOf(l,'cash'))}</small></div>${btn('droptrade','Remove','',`data-n="${n}"`)}</div>`).join('')}
+ ${S.draft.length?`<div class="row">${btn('endtrade','Give credit '+usd(tradeSum('trade')),'pk','data-kind="trade"')}${btn('endtrade','Pay cash '+usd(tradeSum('cash')),'go','data-kind="cash"')}${btn('cleartrade','No deal','bad')}</div>`:'<p>Add each card they bring to see your offer.</p>'}
+ <h2 style="margin-top:30px">Needs processing</h2><p class="soft">Cards you took in that buyers can't see yet. Give each one a price and a place.</p>${S.intake.map(l=>`<div class="box thing">${pic(l,'div')}<div class="grow"><b>${l.qty} × ${esc(l.name)}</b><small>${esc(sub(l))}</small><small>You gave ${usd(l.cost)} each</small></div>${btn('process','Put in shop','go',`data-id="${l.id}"`)}</div>`).join('')||'<p>All caught up.</p>'}
+ <h3>Past trade-ins</h3>${S.trades.slice(-20).reverse().map(t=>`<div class="line row between"><span>${new Date(t.at).toLocaleDateString()}${t.name?' · '+esc(t.name):''} · ${t.count} cards</span><b>${usd(t.amount)} ${t.kind==='trade'?'credit':'cash'}${t.undone?' (undone)':''}</b>${t.undone?'':btn('undotrade','Undo','',`data-id="${t.id}"`)}</div>`).join('')||'<p class="soft">None yet.</p>'}`},
+packs(){const l=S.bundles.filter(b=>b.kind==='pack');return`<div class="row between"><h2>Sealed packs</h2>${btn('bundle','Add packs','pk','data-kind="pack"')}</div><p class="soft">One entry per kind of pack. Packs you win can go in at $0 cost, or your share of the entry fee.</p>${l.map(b=>`<div class="box thing">${packet(b)}<div class="grow"><b>${esc(b.name)}</b><small>${esc(b.what)}</small></div><b>${b.qty?`${b.qty} × ${usd(b.price)}`:'None left'}</b>${btn('bundle','Edit','',`data-id="${b.id}"`)}</div>`).join('')||blank('sunflower','No packs yet','Use the exact set name, like The Hobbit, and the pack gets its set symbol.')}`},
+look(){return`<div class="row between"><h2>Cards I want</h2>${btn('newlook','Add a card','pk')}</div><p class="soft">Buyers see this list with pictures on the front of the shop.</p><div class="list">${S.look.map(i=>`<article class="tile">${pic(i,'div')}<div><b>${esc(i.name)}</b><small>${esc(lookSub(i))}</small><small>Need ${i.qty} · Market ${i.mkt==null?'unknown':usd(i.mkt)}${i.offer!=null?` · Offer ${usd(i.offer)}`:''}</small><div class="row">${btn('gotlook','Got one','go',`data-id="${i.id}"`)}${btn('editlook','Edit','',`data-id="${i.id}"`)}</div></div></article>`).join('')}</div>${S.look.length?'':blank('cornflower','Nothing on the list yet','Add the cards you hope someone brings you.')}`},
+buyers(){return`<div class="row between"><h2>Buyers</h2>${btn('person','Add buyer','pk')}</div><p class="soft">1 point for each $1. ${S.loyal.need} points = ${usd(S.loyal.worth)} off. A flower with all its petals is a reward ready to use.</p>${S.people.slice().sort((a,b)=>b.spent-a.spent).map(p=>`<div class="box thing">${meter(p)}<div class="grow"><b>${esc(p.name)}</b><small>${p.visits} purchases · ${usd(p.spent)} spent${p.note?' · '+esc(p.note):''}</small>${p.credit?`<small><b>${usd(p.credit)} store credit</b></small>`:''}</div><b>${p.pts} points${p.pts>=S.loyal.need?' · reward ready':''}</b>${btn('person','Edit','',`data-id="${p.id}"`)}</div>`).join('')||blank('poppy','No buyers yet','You can also add one while finishing a sale.')}`},
+stats(){const sold=S.orders.filter(o=>o.status==='sold'),day=dayOf(Date.now()),wk=new Date(day);wk.setDate(wk.getDate()-6);const k=(t,v,s='')=>`<div class="box">${t}<b>${v}</b><small>${s}</small></div>`,today=sold.filter(o=>o.doneAt>=day),week=sold.filter(o=>o.doneAt>=wk),live=S.items.filter(i=>i.qty>0),m=live.filter(i=>i.mkt!=null),known=sold.filter(o=>o.lines.length&&o.lines.every(l=>l.cost!=null));
+ const top={};sold.forEach(o=>o.lines.forEach(l=>{const t=top[l.k+l.id]||={name:l.name,sub:l.sub,n:0};t.n+=l.qty}));
+ const days={};sold.forEach(o=>{const d=dayOf(o.doneAt);(days[d]||=[]).push(o)});const lines=(a,e)=>a.join('')||`<p class="soft">${e}</p>`,ln=(a,b)=>`<div class="line row between"><span>${a}</span><b>${b}</b></div>`;
+ const off=m.filter(i=>i.mkt>=100&&(i.price<i.mkt*.8||i.price>i.mkt*1.4)),old=live.filter(i=>i.added<Date.now()-30*864e5&&!sold.some(o=>o.lines.some(l=>l.k==='i'&&l.id===i.id)));
+ return`<h2>Stats</h2><div class="kpi" style="margin-top:12px">${k('Sold today',usd(sum(today,o=>o.total)),today.length+' sales')}${k('Last 7 days',usd(sum(week,o=>o.total)),week.length+' sales')}${k('All time',usd(sum(sold,o=>o.total)),sold.length+' sales')}${k('Profit',known.length?usd(sum(known,o=>o.total-sum(o.lines,l=>l.cost*l.qty))):'Not known',`from ${known.length} of ${sold.length} sales with costs filled in`)}${k('Stock at your prices',usd(sum(live,i=>i.qty*i.price)),sum(live,i=>i.qty)+' cards')}${k('Stock at market',usd(sum(m,i=>i.qty*i.mkt)),`${m.length} of ${live.length} entries have a market price`)}${k('Cash paid for trade-ins',usd(sum(S.trades.filter(t=>!t.undone&&t.kind==='cash'),t=>t.amount)))}${k('Store credit you owe',usd(sum(S.people,p=>p.credit||0)))}</div>
+ <h3>Best sellers</h3>${lines(Object.values(top).sort((a,b)=>b.n-a.n).slice(0,10).map(t=>ln(esc(t.name)+`<small>${esc(t.sub)}</small>`,t.n+' sold')),'No sales yet.')}
+ <h3>Sales by day</h3>${lines(Object.entries(days).sort((a,b)=>b[0]-a[0]).slice(0,14).map(([d,o])=>ln(new Date(+d).toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}),`${usd(sum(o,x=>x.total))} · ${o.length} sales`)),'No sales yet.')}
+ <h3>Prices far from market</h3>${lines(off.slice(0,20).map(i=>ln(esc(i.name)+`<small>${esc(sub(i))}</small>`,`${usd(i.price)} / market ${usd(i.mkt)}`)),'Nothing stands out.')}
+ <h3>Not moving (30+ days, none sold)</h3>${lines(old.slice(0,20).map(i=>ln(esc(i.name)+`<small>${esc(spot(i))}</small>`,usd(i.price))),'None. Good candidates for bundles will show here.')}`},
+all(){const left=z=>info.pics-idx[z].size,gb=z=>{const m=left(z)*SIZE[z][2];return m>1000?(m/1000).toFixed(1)+' GB':Math.ceil(m)+' MB'},row=(z,t,d)=>`<div class="box row between"><div class="grow"><b>${t}</b><small>${d}</small><small>${idx[z].size.toLocaleString()} of ${info.pics.toLocaleString()} saved</small></div>${left(z)>0?btn('getpics',`${idx[z].size?'Continue':'Download'} (${gb(z)} left)`,'go',`data-z="${z}" ${job?'disabled':''}`):'<b>Done</b>'}</div>`;
+ return`<h2>All Magic cards</h2><p>Every printed Magic card, saved here so you can look up and add any card with no internet.</p>${job?`<div class="deal row between"><span class="cprog" id="cprog">${esc(job.text)}</span>${btn('stopjob','Pause')}</div><p class="soft">Keep the app open and the tablet plugged in. It's fine to keep using it.</p>`:''}
+ <div class="box row between"><div class="grow"><b>1. Cards and prices</b><small>${info?`${info.count.toLocaleString()} cards, ready offline. Prices from ${new Date(info.date).toLocaleDateString()}`:'Names, sets, card text and TCGplayer market prices'}</small></div>${info?btn('getcards','Update every price (up to 56 MB)','go',job?'disabled':''):btn('bundled','Download (7 MB)','pk',job?'disabled':'')}</div>
+ ${info?row('s','2. Small pictures (optional)','A picture for nearly every card when you look one up offline.')+row('n','3. Sharp pictures (optional)','Clear at full size. Needs a lot of time on good Wi-Fi.'):''}<p class="soft">You don't need sets 2 or 3 to run the shop. Cards you own or want save their own sharp pictures by themselves. Newest sets download first, and you can pause or lose Wi-Fi and pick up where you left off.</p>`},
+settings(){return`<h2>Settings</h2><form data-f="settings" class="box"><h3 style="margin-top:0">Your shop</h3><div class="f"><label>Shop name<input name="shop" value="${esc(S.shop)}" maxlength="40" required></label><label>Line under the name (optional)<input name="tag" value="${esc(S.tag)}" maxlength="80"></label><label>Seller PIN (4 to 8 digits)<input name="pin" value="${esc(S.pin)}" inputmode="numeric" pattern="[0-9]{4,8}" autocomplete="off"></label><label>Logo or photo (optional)<input type="file" name="logo" accept="image/*"></label><label>Points for a reward<input name="need" type="number" min="1" value="${S.loyal.need}" required></label><label>Reward is worth ($)<input name="worth" type="number" min="0.01" step="0.01" value="${S.loyal.worth/100}" required></label><label>Trade credit (% of market)<input name="trade" type="number" min="1" max="100" value="${S.rates.trade}" required></label><label>Trade-in for cash (% of market)<input name="cash" type="number" min="1" max="100" value="${S.rates.cash}" required></label></div><div class="row"><button class="go">Save settings</button>${S.logo?btn('nologo','Remove logo','','type="button"'):''}</div><p class="soft">The PIN keeps buyers out of your side of the app. It isn't strong security. Write it down somewhere, because there is no reset button.</p></form>
+ <div class="box"><h3 style="margin-top:0">Look of the shop</h3><div class="looks">${LOOKS.map(([k,t])=>`<button class="thumb" data-look="${k}" data-a="theme" data-k="${k}" aria-pressed="${!S.scene&&root.dataset.look===k}"><span>${t}</span></button>`).join('')}${S.ownScene?`<button class="thumb own" data-a="myscene" aria-pressed="${!!S.scene}"><i data-pic="pscene"></i><span>My own picture</span></button>`:''}</div><label style="max-width:460px">Or use your own picture at the top of the shop<input type="file" id="scenepic" accept="image/*"></label><p class="soft">Binder covers are designed under Binders, and packs and bundles under Packs and Deals.</p></div>
+ <div class="box"><h3 style="margin-top:0">Backup</h3><p>Your shop is stored only on this tablet. If the tablet is lost or broken, or Chrome's site data is cleared, a backup file you sent somewhere else is the only copy.</p><p class="soft">Last backup: ${S.backup?new Date(S.backup).toLocaleString():'never'}</p><div class="row">${navigator.share&&navigator.canShare?btn('share','Send a backup','pk'):''}${btn('backup','Save a backup to Downloads',navigator.share?'':'pk')}</div><label style="margin-top:16px;max-width:460px">Restore from a backup file<input type="file" id="restore" accept=".json,.txt,application/json,text/plain"></label></div>
+ <div class="box"><h3 style="margin-top:0">Safety copies on this tablet</h3><p>The app keeps one copy a day by itself, for mistakes like deleting the wrong thing. They don't help if the tablet is lost.</p><div class="row">${copies.slice(0,14).map(k=>btn('copy',new Date(k.slice(5,15)+'T12:00').toLocaleDateString([],{month:'short',day:'numeric'})+esc(k.slice(15)),'',`data-k="${esc(k)}"`)).join('')||'<span class="soft">The first one is made the next time you open the shop.</span>'}</div>
+ <p class="soft">${guarded?'Protected: Android will not clear this shop to free up space.':'Not protected yet. Android could clear the shop if the tablet gets very full.'} ${room}</p>${guarded?'':btn('stay','Ask Android to protect it')}</div>
+ <div class="box"><h3 style="margin-top:0">About</h3>${WEB&&!installed()?`<p>${btn('install','Add to home screen','go')}</p>`:''}<p class="soft">Version ${esc(root.dataset.ver)}. ${WEB?'Updates arrive when the tablet has internet, and never touch your cards or sales.':'This is the single-file version. It does not update by itself.'}</p>${fine.replace('class="foot"','class="soft"')}</div>
+ <div class="box"><h3 style="margin-top:0">Start over</h3><p>Erases every card, sale, buyer and safety copy on this device. Use this to clear the samples.</p>${btn('wipe','Erase everything','bad')}</div>`}};
+function seller(){const n=openOrders().length,stale=hasData(S)&&S.backup<Date.now()-864e5;
+ return`<div class="desk"><nav>${[['orders','Orders',n],['cards','Cards'],['trades','Trade-ins',S.intake.length],['binders','Binders'],['packs','Packs'],['look','Want list'],['deals','Deals'],['buyers','Buyers'],['stats','Stats'],['all','All cards'],['settings','Settings']].map(([k,t,c])=>btn('tab',`${ic(k)}<span>${t}</span>${c?`<i class="n">${c}</i>`:''}`,'',`data-t="${k}" aria-pressed="${U.tab===k}"`)).join('')}</nav><div>
+ <header><h1>${emblem()}<span>${esc(S.shop)}</span></h1>${btn('tobuyer','Hand to buyer','go')}</header>${warn?`<div class="warn">${esc(warn)}</div>`:''}${update.ready?`<div class="note"><span>A new version of the app is ready. Your cards and sales stay as they are.</span>${btn('update','Update now','pk')}</div>`:''}${stale?`<div class="note"><span>Last backup: ${ago(S.backup)}</span>${btn(navigator.share&&navigator.canShare?'share':'backup','Back up now','go')}</div>`:''}<main>${T[U.tab]()}</main></div></div>`}
+const nameOf=e=>e.id?'#'+e.id:e.form&&e.name?`form[data-f="${e.form.dataset.f}"] [name="${e.name}"]`:'';
+const trail=(e,top)=>{const l=[];for(;e&&e!==top;e=e.parentNode)l.unshift(e);return l};
+// Swaps in the new screen around the box being typed in. The box itself never leaves the page, so the on-screen keyboard stays open and keeps every letter.
+function weave(app,box,a,b){const o=trail(a,app),n=trail(b,box);if(o.length!==n.length||o.some((e,k)=>e.tagName!==n[k].tagName))return false;
+ o.reduce((from,e,k)=>{const x=n[k],to=x.parentNode;while(e.previousSibling)e.previousSibling.remove();while(e.nextSibling)e.nextSibling.remove();while(to.firstChild!==x)from.insertBefore(to.firstChild,e);while(x.nextSibling)from.append(x.nextSibling);
+  for(const{name}of[...e.attributes])if(!x.hasAttribute(name))e.removeAttribute(name);for(const{name,value}of[...x.attributes])if(e.getAttribute(name)!==value)e.setAttribute(name,value);return e},app);return true}
+function render(){const app=$('app'),box=document.createElement('div'),a=document.activeElement,typing=a&&app.contains(a)&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)&&a.type!=='file'&&nameOf(a),typed=[...app.querySelectorAll('form [name]')].filter(e=>e.type!=='file'&&e.value!==e.defaultValue).map(e=>[e.name,e.value]),keep=[...app.querySelectorAll('[data-keep]')].map(e=>[e.dataset.keep,e.scrollLeft,e.scrollTop]);
+ box.innerHTML=U.side==='buyer'?buyer():seller();const b=typing&&box.querySelector(typing);
+ if(!b||!weave(app,box,a,b))app.replaceChildren(...box.childNodes);else{const v={q:U.q,aq:U.aq,nick:U.nick}[a.id];if(v!=null&&v!==a.value)a.value=v}
+ document.body.className=U.side+(U.side==='buyer'&&binder(U.btab)&&!U.q.trim()?' reading':'');document.title=S.shop;
+ for(const[k,x,y]of keep){const e=app.querySelector(`[data-keep="${k}"]`);if(e){e.scrollLeft=x;e.scrollTop=y}}for(const[n,v]of typed){const e=app.querySelector(`form [name="${n}"]`);if(e&&e!==a)e.value=v}hydrate()}
+two.addEventListener('change',()=>render());alone.addEventListener('change',()=>{if(U.side==='seller')render()});
+
+// ---- pop-up forms ----
+function open(h){$('panel').innerHTML=h;$('sheet').classList.add('on');$('panel').scrollTop=0;hydrate();$('panel').querySelector('[autofocus]')?.focus()}
+function close(){$('sheet').classList.remove('on');$('panel').innerHTML='';prints=[];after=null}
+let tt;function toast(m){if(!m)return;$('toast').textContent=m;$('toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>$('toast').classList.remove('on'),3200)}
+const end=(id,del)=>`<div class="row end"><button class="pk">Save</button>${btn('close','Cancel','','type="button"')}${id?btn(del,'Delete','bad',`type="button" data-id="${id}"`):''}</div>`;
+const inp=(l,n,v='',x='')=>`<label>${l}<input name="${n}" value="${esc(v)}" ${x}></label>`,cash=(l,n,v,x='')=>inp(l,n,v==null?'':(v/100).toFixed(2),`type="number" min="0" step="0.01" inputmode="decimal" ${x}`);
+const flowerPick=(v,l='Flowers')=>`<fieldset class="pickf"><legend>${l}</legend>${FLOWERS.map(([k,t])=>`<label data-flower="${k}"><input type="radio" name="flower" value="${k}" ${v===k?'checked':''}><i class="posy"></i>${t}</label>`).join('')}</fieldset>`;
+const clothPick=v=>`<fieldset class="pickf"><legend>Cover color</legend>${CLOTH.map(([k,t])=>`<label><input type="radio" name="cloth" value="${k}" ${(v||'')===k?'checked':''}><i class="sw" ${k?`style="--cloth:${k}"`:''}></i>${t}</label>`).join('')}</fieldset>`;
+const SIZES=[['3x3','9 (3 by 3)'],['2x2','4 (2 by 2)'],['4x3','12 (4 by 3)']];
+// Shows the binder cover while it is being designed.
+function designShow(f){const d=Object.fromEntries(new FormData(f)),b=binder(f.dataset.id)||{id:'new'},ph=f.photo.files[0];if(f.src&&f.srcOf!==ph){URL.revokeObjectURL(f.src);f.src=''}if(ph&&!f.src){f.src=URL.createObjectURL(ph);f.srcOf=ph}$('ownpic').hidden=d.art!=='photo';$('preview').innerHTML=cover({...b,...d,name:d.name||'New binder',src:f.src||''},'div');hydrate()}
+function findForm(){open(`<h2>${findFor==='look'?'Add a card you want':findFor==='trade'?'Card they are trading':'Add a card'}</h2><form data-f="find"><div class="f"><label class="wide">Card name, or set code and number (like: trc 499)<input id="find" name="q" autofocus required autocomplete="off"></label></div><div class="row"><button class="pk">Find</button>${btn('manual','Type it in myself','','type="button"')}${btn('close','Close','','type="button"')}</div></form><div id="found"></div>`)}
+const asItem=c=>({id:c.id,name:c.name,text:textOf(c),...metaOf(c)});
+function showPrints(){const q=$('pf')?norm($('pf').value):'';const r=prints.filter(c=>norm(c.set_name+' '+c.set+' '+c.collector_number).includes(q));$('plist').innerHTML=r.slice(0,40).map(c=>{const own=c.cat&&(idx.s.has(c.id)||idx.n.has(c.id));return`<article class="tile"><div class="pic" ${own?`data-pic="${esc(c.id)}"`:''}>${face(asItem(c))}${!own&&navigator.onLine&&imgOf(c,'small')?`<img src="${esc(imgOf(c,'small'))}" alt="" loading="lazy">`:''}</div><div><b>${setMark(c.set)}${esc(c.set_name)}</b><small>${esc(c.set.toUpperCase())} #${esc(c.collector_number)}</small><small>${c.finishes.map(f=>`${FIN[f]} ${mktOf(c,f)==null?'no price':usd(mktOf(c,f))}`).join(' · ')}</small>${btn('pick','Use this one','go',`data-id="${esc(c.id)}"`)}</div></article>`}).join('')+(r.length>40?'<p class="soft">More printings match. Type the set name or number above.</p>':'');hydrate()}
+function cardForm(i,c){
+ const nw=!i.id,man=!c&&!i.sid,b=i.bin||U.where,at=nw&&b!=='home'?free(b):i;
+ open(`<h2>${nw?'Add':'Edit'} ${esc(i.name||'a card')}</h2><p class="soft">${setMark(i.code)}${esc([i.set,i.num&&'#'+i.num].filter(Boolean).join(' '))}</p><form data-f="card" data-id="${i.id||''}"><div class="f">
+ ${man?inp('Card name','name',i.name,'required')+inp('Set name','set',i.set)+inp('Set code','code',i.code,'maxlength="6"')+inp('Card number','num',i.num)+'<label class="wide">Photo (optional)<input type="file" name="photo" accept="image/*"></label>':''}
+ <label>Finish<select name="fin" id="fin">${(c?.finishes||Object.keys(FIN)).map(f=>`<option value="${f}" ${i.fin===f?'selected':''}>${FIN[f]}</option>`).join('')}</select></label>
+ <label>Condition<select name="cond">${COND.map(x=>`<option ${i.cond===x?'selected':''}>${x}</option>`).join('')}</select></label>
+ ${inp('How many','qty',i.qty??1,`type="number" min="${nw?1:0}" max="9999" step="1" required`)}${cash('Your price ($)','price',i.price??i.mkt,'required')}${cash('What you paid (optional)','cost',i.cost)}
+ <label>Where it is<select name="bin" id="bin">${binOpts(b)}</select></label>${inp('Page','page',at.page??'','type="number" min="1" max="500" id="page"')}${inp('Pocket','slot',at.slot??'','type="number" min="1" max="12" id="slot"')}</div>
+ <p class="soft" id="mk">Market: ${i.mkt==null?'unknown':usd(i.mkt)}</p>${end(i.id,'delcard')}</form>`);
+ after={i,c}}
+function lookForm(i,c){const man=!i.sid;open(`<h2>${i.id?'Edit':'Want'} ${esc(i.name||'a card')}</h2><p class="soft">${setMark(i.code)}${esc([i.set,i.num&&'#'+i.num].filter(Boolean).join(' '))}</p><form data-f="look" data-id="${i.id||''}"><div class="f">${man?inp('Card name','name',i.name,'required')+'<label class="wide">Photo (optional)<input type="file" name="photo" accept="image/*"></label>':''}<label>Which printing<select name="any"><option value="1" ${i.any!==false?'selected':''}>Any printing is fine</option>${man?'':`<option value="" ${i.any===false?'selected':''}>Only this one</option>`}</select></label>${man?'':`<label>Finish<select name="fin">${(c?.finishes||Object.keys(FIN)).map(f=>`<option value="${f}" ${i.fin===f?'selected':''}>${FIN[f]}</option>`).join('')}</select></label>`}${inp('How many','qty',i.qty??1,'type="number" min="1" max="999" required')}${cash("Most you'll give, shown to buyers (optional)",'offer',i.offer)}</div>${end(i.id,'dellook')}</form>`);after={i,c}}
+function tradeForm(i,c){const man=!c;open(`<h2>${esc(i.name||'Their card')}</h2><p class="soft">${setMark(i.code)}${esc([i.set,i.num&&'#'+i.num].filter(Boolean).join(' '))}</p><form data-f="trade"><div class="f">${man?inp('Card name','name',i.name,'required')+inp('Set name','set','')+inp('Set code','code','','maxlength="6"')+inp('Card number','num',''):''}<label>Finish<select name="fin" id="fin">${(c?.finishes||Object.keys(FIN)).map(f=>`<option value="${f}">${FIN[f]}</option>`).join('')}</select></label><label>Condition<select name="cond">${COND.map(x=>`<option>${x}</option>`).join('')}</select></label>${inp('How many','qty',1,'type="number" min="1" max="999" required')}${cash('Value of one ($)','price',i.mkt,'required')}</div><p class="soft" id="mk">Market: ${i.mkt==null?'unknown':usd(i.mkt)}</p><div class="row"><button class="pk">Add to trade</button>${btn('close','Cancel','','type="button"')}</div></form>`);after={i,c}}
+function dealForm(d={type:'nfor',n:5,on:true}){open(`<h2>${d.id?'Edit':'New'} deal</h2><form data-f="deal" data-id="${d.id||''}"><div class="f">${inp('Name buyers see','name',d.name,'required maxlength="50"')}<label>Kind<select name="type" id="dtype">${[['nfor','Any number of cards for a set price'],['free','Buy some, get the cheapest free'],['spend','Percent off when they spend enough']].map(([k,t])=>`<option value="${k}" ${d.type===k?'selected':''}>${t}</option>`).join('')}</select></label>
+ <span data-for="nfor free">${inp('Cards in the deal, counting the free one','n',d.n||5,'type="number" min="2" max="500"')}</span><span data-for="nfor">${cash('Price for all of them ($)','price',d.price)}</span><span data-for="nfor free">${cash('Only cards priced up to ($)','cap',d.cap)}</span><span data-for="nfor free"><label>From<select name="bin">${binOpts(d.bin,'Any binder')}</select></label></span><span data-for="spend">${cash('When they spend ($)','min',d.min)}</span><span data-for="spend">${inp('Percent off','pct',d.pct||10,'type="number" min="1" max="100"')}</span></div>${end(d.id,'deldeal')}</form>`);dealShow()}
+function dealShow(){const t=$('dtype').value;$('panel').querySelectorAll('[data-for]').forEach(e=>{const on=e.dataset.for.split(' ').includes(t);e.hidden=!on;e.querySelectorAll('input,select').forEach(x=>{x.disabled=!on;x.required=on&&(x.name!=='bin')&&!(x.name==='cap'&&t==='free')})})}
+function orderForm(o){
+ const lines=o.lines.map(l=>`<div class="line row between"><div><b>${l.qty} × ${esc(l.name)}</b><small>${esc(l.sub)}</small><small>${esc(l.spot)}</small></div><b>${usd(l.qty*l.price)}</b></div>`).join(''),w=(o.wants.length?`<h3>Bring next time</h3>${o.wants.map(x=>`<div>${esc(x.name)} <span class="soft">${esc(x.sub)}</span></div>`).join('')}`:'')+(o.haves?.length?`<h3>They have for you</h3>${o.haves.map(x=>`<div>${esc(x.name)} <span class="soft">${esc(x.sub)}</span></div>`).join('')}`:'');
+ const head=`<h2>Order ${o.n}${o.nick?' · '+esc(o.nick):''}</h2>${lines}${o.deal?`<div class="deal">${esc(o.deal.name)}: −${usd(o.deal.off)}</div>`:''}${w}`;
+ if(o.status!=='open'){open(`${head}<p class="pr">${o.status==='sold'?`${usd(o.total)} · ${esc(o.pay)}${o.credit?` (${usd(o.credit)} from store credit)`:''}`:'Canceled'}</p><div class="row">${o.status==='sold'?btn('undo','Undo this sale','bad',`data-n="${o.n}"`):''}${btn('close','Close')}</div>`);return}
+ const p=S.people.find(p=>norm(p.name)===norm(o.nick)&&o.nick);
+ open(`${head}<form data-f="sell" data-n="${o.n}"><div class="f"><label>Buyer<select name="who" id="who"><option value="">No rewards account</option>${o.nick&&!p?`<option value="+" selected>New: ${esc(o.nick)}</option>`:''}${S.people.map(x=>`<option value="${x.id}" ${x===p?'selected':''}>${esc(x.name)} (${x.pts} points)</option>`).join('')}</select></label><label>Paid with<select name="pay">${PAY.map(x=>`<option>${x}</option>`).join('')}</select></label>${cash('Final price ($)','total',o.total,'required id="final"')}</div><label class="ck" id="rw" hidden><input type="checkbox" name="reward" id="reward"><span>Use ${S.loyal.need} points for ${usd(S.loyal.worth)} off</span></label><label class="ck" id="cr" hidden><input type="checkbox" name="credit" id="credit"><span id="crt"></span></label><p class="pr" id="due"></p><div class="row"><button class="pk">Paid, finish sale</button>${btn('close','Not yet','','type="button"')}${btn('cancel','Cancel order','bad',`type="button" data-n="${o.n}"`)}</div></form>`);after={o};rewardShow()}
+function rewardShow(){const p=S.people.find(p=>p.id===$('who').value),can=!!p&&p.pts>=S.loyal.need&&after.o.total>0;$('rw').hidden=!can;if(!can&&$('reward').checked){$('reward').checked=false;$('final').value=(after.o.total/100).toFixed(2)}const c=p?.credit||0;$('cr').hidden=!c;$('credit').checked=c>0&&after.o.total>0;$('crt').textContent=`Use store credit (${usd(c)} available)`;due()}
+function due(){const p=S.people.find(p=>p.id===$('who').value),t=cents($('final').value)||0,c=$('credit').checked?Math.min(p?.credit||0,t):0;$('due').textContent='Collect '+usd(t-c)}
+async function shrink(file,top=900){const b=await createImageBitmap(file),s=Math.min(1,top/b.height),c=document.createElement('canvas');c.width=b.width*s;c.height=b.height*s;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,'image/jpeg',.85))}
+const toB64=b=>new Promise(r=>{const f=new FileReader;f.onload=()=>r(f.result);f.readAsDataURL(b)});
+async function photo(f,x){const ph=f?.files[0];if(ph)try{await putPic('p'+x.id,await shrink(ph));x.pic='p'+x.id}catch{toast('That photo could not be read.')}}
+
+// ---- saving forms ----
+const F={
+async find(d){const box=$('found');box.innerHTML='<p>Looking...</p>';try{
+ if(info){await loadCat();if(!$('found'))return;const n=byNumber(d.q);if(n.length)return showFound(n.map(toCard));const f=findNames(d.q);if(f.length)return f.length===1||norm(f[0].name)===norm(d.q)?showFound(f[0].rows.map(toCard)):suggest()}
+ const r=await lookup(d.q);if($('found'))showFound(r)}catch(e){if($('found'))$('found').innerHTML=`<p class="deal">${esc(info&&!navigator.onLine?`No card like "${d.q}" in the saved list. Check the spelling. If it's brand new, update every price under All cards when you have internet.`:e.message)}</p>`}},
+async look(d,f){const{i,c}=after,x=look(f.dataset.id)||{...i,id:uid()},nw=!i.id;Object.assign(x,{any:!!d.any,qty:+d.qty,offer:cents(d.offer)});if('name'in d)x.name=d.name.trim();if(d.fin){if(c)x.mkt=mktOf(c,d.fin);else if(x.fin!==d.fin)x.mkt=null;x.fin=d.fin}
+ await photo(f.photo,x);if(nw)S.look.push(x);save();render();if(nw)findForm();else close();toast(`${x.name} is on your want list.`);if(c)grab(c).then(()=>render()).catch(()=>toast('Saved, but its picture did not download. Tap Update prices and art later.'))},
+trade(d){const{i,c}=after;S.draft.push({...i,...(c?{}:{name:d.name.trim(),set:d.set.trim(),code:d.code.trim().toLowerCase(),num:d.num.trim()}),id:uid(),fin:d.fin,cond:d.cond,qty:+d.qty,mkt:cents(d.price)});save();render();findForm();toast(`Added. Credit ${usd(tradeSum('trade'))}, cash ${usd(tradeSum('cash'))}`);if(c)grab(c).then(()=>render()).catch(()=>{})},
+endtrade(d){const k=d.kind,amt=cents(d.amount),base=tradeSum(k);if(!S.draft.length)return;let p=S.people.find(p=>p.id===d.who);const nm=d.nick.trim();
+ if(!p&&nm){p=S.people.find(p=>norm(p.name)===norm(nm));if(!p){p={id:uid(),name:nm,note:'',pts:0,spent:0,visits:0,credit:0};S.people.push(p)}}
+ if(k==='trade'&&!p)return toast('Pick a buyer or type a nickname, so the credit has somewhere to go.');
+ const t={id:uid(),at:Date.now(),kind:k,amount:amt,count:sum(S.draft,l=>l.qty),name:p?.name||'',who:p?.id||null},n=t.count;
+ S.draft.forEach(l=>S.intake.push({...l,trade:t.id,got:l.qty,cost:base?Math.round(pctOf(l,k)*amt/base):Math.round(amt/n)}));if(k==='trade')p.credit=(p.credit||0)+amt;S.trades.push(t);S.draft=[];save();close();render();toast(k==='trade'?`${p.name} now has ${usd(p.credit)} store credit.`:`Pay ${usd(amt)} cash.`)},
+async card(d,f){
+ const{i,c}=after,nw=!i.id,b=binder(d.bin);let page=null,slot=null;
+ if(b){page=+d.page||0;slot=+d.slot||0;if(!page||!slot){({page,slot}=free(b.id))}if(slot>b.cols*b.rows)return toast(`${b.name} has ${b.cols*b.rows} pockets a page.`)}
+ const from=S.intake.find(l=>l.id===i.from);if(from&&+d.qty>from.qty)return toast(`Only ${from.qty} of these came in.`);const used=n=>{if(from){from.qty-=n;if(from.qty<1)S.intake=S.intake.filter(l=>l!==from)}};
+ const v={fin:d.fin,cond:d.cond,qty:+d.qty,price:cents(d.price),cost:cents(d.cost),bin:d.bin};
+ if(c)Object.assign(v,{mkt:mktOf(c,d.fin)});
+ if('name'in d)Object.assign(v,{name:d.name.trim(),set:d.set.trim(),code:d.code.trim().toLowerCase(),num:d.num.trim()});
+ if(!nw&&v.qty<held('i',i.id))return toast('A waiting order needs more of this card than that. Finish or cancel the order first.');
+ if(nw&&i.sid){const same=S.items.find(x=>x.sid===i.sid&&x.fin===v.fin&&x.cond===v.cond&&x.bin===v.bin&&x.qty>0);if(same){if(v.cost!=null)same.cost=same.cost==null?null:Math.round((same.cost*same.qty+v.cost*v.qty)/(same.qty+v.qty));same.qty+=v.qty;same.price=v.price;used(v.qty);save();render();from?close():findForm();return toast(`You already had this one, so now it's ${same.qty} at ${usd(same.price)}.`)}}
+ const t=b&&v.qty>0&&taken(b.id,page,slot,i.id);if(t)return toast(`That pocket already has ${t.name}.`);
+ const x=nw?{...i,id:uid(),added:Date.now()}:item(i.id);delete x.from;if(x.fin!==v.fin&&!c)x.mkt=null;Object.assign(x,v,{page,slot});
+ if(nw)S.items.push(x);used(v.qty);U.where=d.bin;await photo(f.photo,x);
+ save();render();if(nw&&!from)findForm();else close();toast(`Saved ${x.name}. ${spot(x)}`);
+ if(c)grab(c).then(()=>render()).catch(()=>toast('Card saved, but its picture did not download. Tap Update prices and art later.'))},
+async binder(d,f){const[cols,rows]=d.size.split('x').map(Number),old=binder(f.dataset.id),n=cols*rows;
+ if(old&&(old.cols!==cols||old.rows!==rows)){const m=S.items.filter(i=>i.bin===old.id&&i.qty>0).sort((a,b)=>a.page-b.page||a.slot-b.slot);if(m.length&&!confirm(`Change the pages to ${n} pockets? The ${m.length} card entries in this binder are placed again in the same order, from page 1.`))return;m.forEach((i,k)=>{i.page=Math.floor(k/n)+1;i.slot=k%n+1})}
+ const b=old||{id:uid()};Object.assign(b,{name:d.name.trim(),cols,rows,flower:d.flower,cloth:d.cloth,art:d.art});await photo(f.photo,b);if(!old)S.binders.push(b);save();close();render();toast(old?'Binder saved.':`${b.name} is ready. Pick it under Where it is when you add a card.`)},
+deal(d,f){const v={name:d.name.trim(),type:d.type,n:+d.n||null,price:cents(d.price),cap:cents(d.cap),bin:d.bin||'',min:cents(d.min),pct:+d.pct||null},o=S.deals.find(x=>x.id===f.dataset.id);if(o)Object.assign(o,v);else S.deals.push({id:uid(),on:true,...v});save();close();render()},
+async bundle(d,f){const v={kind:d.kind,flower:d.flower,name:d.name.trim(),what:d.what.trim(),qty:+d.qty,price:cents(d.price),cost:cents(d.cost)},o=bundle(f.dataset.id);if(o&&v.qty<held('b',o.id))return toast('A waiting order needs more of this bundle. Finish or cancel the order first.');const x=o||{id:uid()};Object.assign(x,v);await photo(f.photo,x);if(!o)S.bundles.push(x);save();close();render()},
+person(d,f){const id=f.dataset.id;if(S.people.some(p=>p.id!==id&&norm(p.name)===norm(d.name)))return toast('That name is already used.');const v={name:d.name.trim(),note:d.note.trim(),pts:+d.pts,credit:cents(d.credit)},p=S.people.find(p=>p.id===id);if(p)Object.assign(p,v);else S.people.push({id:uid(),spent:0,visits:0,...v});save();close();render()},
+async settings(d,f){Object.assign(S,{shop:d.shop.trim(),tag:d.tag.trim(),pin:d.pin,loyal:{need:+d.need,worth:cents(d.worth)},rates:{trade:+d.trade,cash:+d.cash}});const ph=f.logo.files[0];let m='Settings saved';if(ph)try{await putPic('plogo',await shrink(ph));S.logo='plogo'}catch{m='Settings saved, but that picture could not be read.'}save();render();toast(m)},
+pin(d){if(d.pin!==S.pin)return toast('Wrong PIN');close();toSeller()},
+sell(d,f){const o=S.orders.find(o=>o.n===+f.dataset.n);if(!o||o.status!=='open')return;
+ for(const l of o.lines){const x=l.k==='i'?item(l.id):bundle(l.id);if(!x||x.qty<l.qty)return toast(`Not enough ${l.name} in stock.`)}
+ let p=S.people.find(p=>p.id===d.who);if(d.who==='+'){p={id:uid(),name:o.nick,note:'',pts:0,spent:0,visits:0};S.people.push(p)}
+ o.lines.forEach(l=>{(l.k==='i'?item(l.id):bundle(l.id)).qty-=l.qty});
+ o.asked=o.total;o.total=cents(d.total);o.pay=d.pay;o.status='sold';o.doneAt=Date.now();
+ if(p){o.who=p.id;o.used=d.reward&&p.pts>=S.loyal.need?S.loyal.need:0;o.credit=d.credit?Math.min(p.credit||0,o.total):0;p.credit=(p.credit||0)-o.credit;if(o.credit&&o.credit===o.total)o.pay='Store credit';o.earned=o.lines.length?Math.floor((o.total-o.credit)/100):0;p.pts+=o.earned-o.used;p.spent+=o.total;if(o.lines.length)p.visits++}
+ save();close();render();toast(p?`Sold. ${p.name} now has ${p.pts} points.`:'Sold.')}};
+function toSeller(){U.side='seller';U.tab=openOrders().length?'orders':'cards';U.show=60;$('done').classList.remove('on');if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});render()}
+// Backups are one text file holding the shop and any photos you took.
+async function packBackup(){const photos={},keys=new Set([S.logo,S.ownScene&&'pscene',...[...S.items,...S.look,...S.bundles,...S.binders].filter(i=>i.pic==='p'+i.id).map(i=>i.pic)].filter(Boolean));for(const k of keys)if(db){const b=await req(pics().get(k));if(b)photos[k]=await toB64(b)}const at=Date.now();return{at,text:JSON.stringify({app:'card-shop',state:{...S,backup:at},photos})}}
+async function putBack(state,photos={}){await keepCopy(' before restore').catch(()=>{});const r=S.rev;S={...fresh(),...state,rev:r};for(const[k,v]of Object.entries(photos))await putPic(k,await(await fetch(v)).blob());applyLook();save();render()}
+const stamp=t=>{S.backup=t;save();render()};
+
+// ---- buttons ----
+const A={
+close,more(){U.show+=60;render()},
+lock(){S.pin?open(`<h2>Seller PIN</h2><form data-f="pin"><div class="f"><input name="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="PIN" autofocus required></div><div class="row"><button class="pk">Open</button>${btn('close','Back','','type="button"')}</div></form>`):toSeller()},
+tobuyer(e){$('toast').classList.remove('on');cart={};wants.clear();haves.clear();Object.assign(U,{side:'buyer',btab:'front',pg:1,q:'',nick:'',open:false,show:60});render();scrollTo(0,0);if(e&&matchMedia('(pointer:coarse)').matches)root.requestFullscreen?.({navigationUI:'hide'}).catch(()=>{});if(!S.pin)toast('Tip: set a PIN in Settings so buyers can\'t open your side.')},
+btab(e){U.btab=e.t;U.q='';U.pg=1;U.show=60;U.open=false;close();render();scrollTo(0,0)},tab(e){U.tab=e.t;U.show=60;render();scrollTo(0,0)},
+seek(){A.btab({t:'find'});$('q').focus()},
+places(){open(`<h2>Where to?</h2><div class="places">${stocked().map(b=>cover(b)).join('')}</div><div class="row">${btn('btab','Front of shop','go','data-t="front"')}${btn('btab','Deals and bundles','','data-t="deals"')}${S.bundles.some(b=>b.kind==='pack'&&b.qty>0)?btn('btab','Sealed packs','','data-t="packs"'):''}${btn('btab','Cards I want','','data-t="look"')}${btn('btab','In storage','','data-t="home"')}</div><div class="row" style="margin-top:18px">${btn('close','Stay on this page')}</div>`)},
+pg(e){const b=binder(U.btab),s=spread(b),last=lastPage(b),to=+e.d>0?s.at(-1)+1:s[0]-1;if(to<1&&s[0]<=1||to>last&&s.at(-1)>=last)return;U.pg=Math.max(1,to);U.turn=+e.d>0?'next':'prev';render()},peek(){U.open=!U.open;render()},
+add(e){const k=e.k;if((cart[k]||0)<avail(k[0],k.slice(2))){cart[k]=(cart[k]||0)+1;render();if($('sheet').classList.contains('on')){close();toast('Added to your cart')}}},
+dec(e){cart[e.k]=Math.max(0,(cart[e.k]||0)-1);render()},
+want(e){wants.has(e.id)?wants.delete(e.id):wants.add(e.id);render();if($('sheet').classList.contains('on'))close()},
+zoom(e){const i=item(e.id)||look(e.id);open(`<div class="zoom">${pic(i,'div')}${btn(item(e.id)?'card':'lookcard','Back','go',`data-id="${i.id}"`)}</div>`)},
+card(e){const i=item(e.id);open(`<div class="det">${zoomPic(i)}<div><h2>${esc(i.name)}</h2>${i.mana?`<p style="font-size:24px;margin:8px 0 0">${rich(i.mana)}</p>`:''}<p>${setMark(i.code)}${esc(sub(i))}<br><span class="soft">${esc(spot(i))}</span></p><p style="white-space:pre-line">${rich(i.text||'')}</p><p class="row">${price(i)}${foil(i)}</p><p class="soft">${i.mkt==null?'':'TCGplayer market '+usd(i.mkt)+' · '}${avail('i',i.id)} available</p><div class="row">${buyBtn(i)}${btn('close','Back')}</div></div></div>`)},
+ready(){const L=cartLines(),t=totals(L);if(L.some(l=>l.qty>avail(l.k,l.id)))return toast('Something in the cart just sold out.');
+ const o={n:S.next++,at:Date.now(),nick:U.nick.trim(),lines:L,wants:[...wants].map(item).filter(Boolean).map(i=>({id:i.id,name:i.name,sub:sub(i)})),haves:[...haves].map(look).filter(Boolean).map(i=>({name:i.name,sub:lookSub(i)})),deal:t.best,total:t.total,status:'open'};S.orders.push(o);save();cart={};wants.clear();haves.clear();U.nick='';U.open=false;U.btab='front';U.q='';render();scrollTo(0,0);$('toast').classList.remove('on');
+ $('done').innerHTML=`<div>${bloom}<h2>Thank you! Hand the tablet back to the seller</h2><b>Order ${o.n}</b><p class="pr">${usd(o.total)}</p><div class="row">${btn('lock2','Seller: open order','pk')}${btn('again','Keep shopping')}</div></div>`;$('done').classList.add('on')},
+again(){$('done').classList.remove('on')},lock2(){$('done').classList.remove('on');A.lock()},
+name(e){showFound(cat.names.find(x=>x.name===e.n).rows.map(toCard))},getcards(){run(getCards)},bundled(){run(bundled)},getpics(e){run(()=>getPics(e.z))},stopjob(){if(job){job.stop=true;prog('Pausing...')}},
+lookany(){findFor='item';const q=U.aq.trim();findForm();$('find').value=q;F.find({q})},
+newtrade(){findFor='trade';findForm()},droptrade(e){S.draft.splice(+e.n,1);save();render()},cleartrade(){if(confirm('Clear this trade-in?')){S.draft=[];save();render()}},
+endtrade(e){const k=e.kind;open(`<h2>${k==='trade'?'Give store credit':'Pay cash'}</h2><form data-f="endtrade"><input type="hidden" name="kind" value="${k}"><div class="f">${cash('Amount you agreed on ($)','amount',tradeSum(k),'required')}<label>Buyer<select name="who"><option value="">${k==='trade'?'Someone new':'No name'}</option>${S.people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>${inp(k==='trade'?'New nickname':'New nickname (optional)','nick','','maxlength="40"')}</div>${k==='trade'?'<p class="soft">They can spend it on an order now or later.</p>':''}<div class="row"><button class="pk">Done, take the cards</button>${btn('close','Back','','type="button"')}</div></form>`)},
+process(e){const{id,trade,got,...i}=S.intake.find(l=>l.id===e.id);findFor='item';cardForm({...i,from:id})},
+undotrade(e){const t=S.trades.find(t=>t.id===e.id),l=S.intake.filter(l=>l.trade===t.id),p=S.people.find(p=>p.id===t.who);if(sum(l,x=>x.qty)!==t.count)return toast('Some of those cards are already in the shop, so this can\'t be undone.');if(t.kind==='trade'&&(p?.credit||0)<t.amount)return toast('Some of that credit is already spent, so this can\'t be undone.');if(!confirm('Undo this trade-in? Its cards and credit are taken back out.'))return;S.intake=S.intake.filter(x=>x.trade!==t.id);if(t.kind==='trade')p.credit-=t.amount;t.undone=true;save();render()},
+new(){findFor='item';findForm()},newlook(){findFor='look';findForm()},editlook(e){lookForm(look(e.id))},
+dellook(e){S.look=S.look.filter(i=>i.id!==e.id);save();close();render()},
+gotlook(e){const i=look(e.id);i.qty--;if(i.qty<1)S.look=S.look.filter(x=>x!==i);save();render();toast(i.qty<1?`${i.name} is off your want list.`:`${i.qty} more to go.`)},
+have(e){haves.has(e.id)?haves.delete(e.id):haves.add(e.id);render();if($('sheet').classList.contains('on'))close()},
+lookcard(e){const i=look(e.id);open(`<div class="det">${zoomPic(i)}<div><h2>${esc(i.name)}</h2><p>${esc(lookSub(i))}<br>Looking for ${i.qty}</p>${i.offer!=null?`<p class="pr">I'll give up to ${usd(i.offer)}</p>`:''}<div class="row">${haveBtn(i)}${btn('close','Back')}</div></div></div>`)},
+manual(){({look:lookForm,trade:tradeForm}[findFor]||cardForm)({name:$('find')?.value||'',fin:'nonfoil'})},refresh(){refresh()},
+pick(e){const c=prints.find(c=>c.id===e.id),fin=c.finishes[0];({look:lookForm,trade:tradeForm}[findFor]||cardForm)({sid:c.id,name:c.name,set:c.set_name,code:c.set,num:c.collector_number,text:textOf(c),...metaOf(c),pic:c.id,fin,mkt:mktOf(c,fin)},c)},
+edit(e){cardForm(item(e.id))},
+delcard(e){if(held('i',e.id))return toast('This card is in a waiting order.');if(confirm('Delete this card from your list?')){S.items=S.items.filter(i=>i.id!==e.id);save();close();render()}},
+newbinder(){A.editbinder({})},
+editbinder(e){const b=binder(e.id),size=b?`${b.cols}x${b.rows}`:'3x3';open(`<h2>${b?'Edit':'New'} binder</h2><form data-f="binder" data-id="${b?.id||''}"><div class="design"><div id="preview"></div><div><div class="f">${inp('Name','name',b?.name,`required maxlength="30" ${b?'':'autofocus'}`)}<label>Pockets on a page<select name="size">${SIZES.map(([k,t])=>`<option value="${k}" ${k===size?'selected':''}>${t}</option>`).join('')}</select></label><label>Picture on the cover<select name="art">${[['card','Art from its best card'],['photo','My own photo'],['none','Just the flowers']].map(([k,t])=>`<option value="${k}" ${(b?.art||'card')===k?'selected':''}>${t}</option>`).join('')}</select></label><label id="ownpic" hidden>Your photo<input type="file" name="photo" accept="image/*"></label></div>${clothPick(b?.cloth)}${flowerPick(b?flowerOf(b):FLOWERS[S.binders.length%FLOWERS.length][0])}</div></div>${end(b?.id,'delbinder')}</form>`);designShow($('panel').querySelector('form'))},
+upbinder(e){const i=S.binders.findIndex(b=>b.id===e.id);if(i>0)S.binders.splice(i-1,0,...S.binders.splice(i,1));save();render()},
+delbinder(e){if(S.items.some(i=>i.bin===e.id&&held('i',i.id)))return toast('A waiting order uses this binder.');if(confirm('Delete this binder? Its cards move to storage.')){S.items.forEach(i=>{if(i.bin===e.id)Object.assign(i,{bin:'home',page:null,slot:null})});S.deals.forEach(d=>{if(d.bin===e.id)d.on=false});S.binders=S.binders.filter(b=>b.id!==e.id);if(U.where===e.id)U.where='home';save();close();render()}},
+deal(e){dealForm(S.deals.find(d=>d.id===e.id))},dealon(e){const d=S.deals.find(d=>d.id===e.id);if(!d.on&&d.bin&&!binder(d.bin))return toast('Edit this deal and pick a binder first.');d.on=!d.on;save();render()},deldeal(e){S.deals=S.deals.filter(d=>d.id!==e.id);save();close();render()},
+bundle(e){const b=bundle(e.id),kind=b?.kind||e.kind||'bundle',pk=kind==='pack';open(`<h2>${b?'Edit':'New'} ${pk?'sealed pack':'bundle'}</h2><form data-f="bundle" data-id="${b?.id||''}"><input type="hidden" name="kind" value="${kind}"><div class="f">${inp(pk?'Set name':'Name','name',b?.name,`required maxlength="50" autofocus ${pk?'list="setlist"':''}`)}${pk&&info?`<datalist id="setlist">${Object.values(info.sets).sort((x,y)=>x[1]<y[1]?1:-1).slice(0,260).map(s=>`<option value="${esc(s[0])}">`).join('')}</datalist>`:''}${inp(pk?'Kind of pack (play, collector, promo)':"What's in it",'what',b?.what,'maxlength="160"')}${inp('How many you have','qty',b?.qty??1,'type="number" min="0" required')}${cash('Price ($)','price',b?.price,'required')}${cash('What it cost you (optional)','cost',b?.cost)}<label class="wide">Photo (optional, shown in place of the drawing)<input type="file" name="photo" accept="image/*"></label></div>${flowerPick(b?.flower||FLOWERS[(S.bundles.filter(x=>(x.kind==='pack')===pk).length*(pk?3:4)+4)%9][0])}${end(b?.id,'delbundle')}</form>`)},
+delbundle(e){if(held('b',e.id))return toast('This bundle is in a waiting order.');S.bundles=S.bundles.filter(b=>b.id!==e.id);save();close();render()},
+person(e){const p=S.people.find(p=>p.id===e.id);open(`<h2>${p?'Edit':'Add'} buyer</h2><form data-f="person" data-id="${p?.id||''}"><div class="f">${inp('Nickname','name',p?.name,'required maxlength="40" autofocus')}${inp('Note (what they collect)','note',p?.note,'maxlength="160"')}${inp('Points','pts',p?.pts??0,'type="number" min="0" step="1" required')}${cash('Store credit ($)','credit',p?.credit||0,'required')}</div>${end(p?.id,'delperson')}</form>`)},
+delperson(e){if(confirm('Delete this buyer, their points and any store credit?')){S.people=S.people.filter(p=>p.id!==e.id);save();close();render()}},
+order(e){orderForm(S.orders.find(o=>o.n===+e.n))},
+cancel(e){const o=S.orders.find(o=>o.n===+e.n);o.status='void';o.doneAt=Date.now();save();close();render()},
+undo(e){if(!confirm('Undo this sale? The cards go back in stock and the points are reversed.'))return;const o=S.orders.find(o=>o.n===+e.n);let lost=0;o.lines.forEach(l=>{const x=l.k==='i'?item(l.id):bundle(l.id);if(!x){lost++;return}if(l.k==='i'&&x.bin!=='home'&&(x.slot>binder(x.bin).cols*binder(x.bin).rows||taken(x.bin,x.page,x.slot,x.id)))Object.assign(x,free(x.bin));x.qty+=l.qty});const p=S.people.find(p=>p.id===o.who);if(p){p.pts=Math.max(0,p.pts-o.earned+o.used);p.credit=(p.credit||0)+(o.credit||0);p.spent-=o.total;if(o.lines.length)p.visits--}o.status='void';o.doneAt=Date.now();save();close();render();toast(lost?'Undone, but a deleted card could not be put back.':'Sale undone')},
+theme(e){S.theme=e.k;S.scene='';applyLook();save();render()},myscene(){S.scene='pscene';applyLook();save();render()},nologo(){S.logo='';save();render()},
+async backup(){const b=await packBackup(),u=URL.createObjectURL(new Blob([b.text],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download=`card-shop-backup-${ymd()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(u),6e4);stamp(b.at);toast('Backup saved to Downloads. Send a copy somewhere off this tablet.')},
+async share(){const b=await packBackup(),f=new File([b.text],`card-shop-backup-${ymd()}.txt`,{type:'text/plain'});if(!navigator.canShare?.({files:[f]}))return A.backup();try{await navigator.share({files:[f],title:'Card shop backup '+ymd()});stamp(b.at);toast('Backup sent.')}catch(e){if(e.name!=='AbortError')return A.backup();toast('Backup not sent.')}},
+async copy(e){const c=await req(kv().get(e.k));if(!c||!confirm(`Go back to the copy from ${e.k.slice(5)} (${c.items.length} card entries, ${c.orders.length} orders)? What you have now is kept as its own copy first.`))return;await putBack(c);toast('Done. Your shop is back to that day.')},
+async stay(){await askToStay();render();toast(guarded?'Protected.':'Android said not yet. Add the shop to your home screen, use it a little, then try again.')},
+async install(){if(asking){asking.prompt();const r=await asking.userChoice;asking=null;if(r.outcome==='accepted')toast('Look for Card Shop on your home screen.');return render()}
+ open(`<h2>Add to home screen</h2>${installed()?'<p>You are already using the home screen version.</p>':'<ol><li>Did you open this from a link in another app? Tap the three dots at the top right and pick <b>Open in Chrome</b> first.</li><li>In Chrome, tap the three dots at the top right.</li><li>Tap <b>Add to Home screen</b> or <b>Install app</b>, then <b>Install</b>.</li></ol><p class="soft">From then on, open the shop from its icon.</p>'}${btn('close','OK','pk')}`)},
+update(){update.go=true;update.reg?.waiting?.postMessage('go')},
+async wipe(){if(!confirm('Erase every card, sale, buyer and safety copy on this device? This cannot be undone without a backup file.'))return;const r=S.rev;S={...fresh(),rev:r,shop:S.shop,tag:S.tag,theme:S.theme,pin:S.pin};if(db){await req(pics('readwrite').clear());for(const k of copies)await req(kv('readwrite').delete(k));copies=[]}urls.clear();U.where='b1';applyLook();save();render();toast('Erased')},
+async sample(){if(U.busy)return;U.busy='Loading samples...';render();try{
+ const want=[['Sol Ring','trc','499',2,200],['Sol Ring','pip','239',1,250],['Lightning Bolt','clu','141',4],['Counterspell','dmr','45',3],['Llanowar Elves','fdn','227',4],['Swords to Plowshares','dmc','204',1],['Arcane Signet','woc','143',2],['Command Tower','woc','151',3],['Birds of Paradise','rvr','133',1],['Cultivate','woc','119',2],['Path to Exile','mkc','76',1]];
+ let find;if(info){await loadCat();find=w=>{const r=cat.rows.find(r=>r[1]===w[0]&&r[2]===w[1]);return r&&toCard(r)}}else{const j=await api('/cards/collection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifiers:want.map(w=>({name:w[0],set:w[1]}))})});find=w=>j.data.find(c=>c.name===w[0]&&c.set===w[1])}
+ for(const w of want){const c=find(w);if(!c||S.items.some(i=>i.sid===c.id))continue;const fin=c.finishes[0],m=mktOf(c,fin);S.items.push({id:uid(),sid:c.id,name:c.name,set:c.set_name,code:c.set,num:c.collector_number,text:textOf(c),...metaOf(c),pic:c.id,fin,mkt:m,cond:COND[0],qty:w[3],price:w[4]||Math.max(50,Math.ceil((m||50)/25)*25),cost:null,added:Date.now(),bin:'b1',...free('b1')});try{await grab(c)}catch{}}
+ if(!S.deals.length)S.deals.push({id:uid(),on:true,type:'nfor',name:'Sample: 5 for $4',n:5,price:400,cap:200,bin:''});if(!S.bundles.length)S.bundles.push({id:uid(),name:'Sample: mystery pack',what:'50 random commons and uncommons',qty:3,price:500,cost:null});
+ S.checked||=Date.now();save()}catch(e){toast(e.message)}U.busy='';render()}};
+document.addEventListener('click',e=>{hold();if(e.target===$('sheet'))return;const b=e.target.closest('[data-a]');if(b&&!b.disabled)A[b.dataset.a](b.dataset)});
+document.addEventListener('submit',e=>{e.preventDefault();F[e.target.dataset.f](Object.fromEntries([...new FormData(e.target)].filter(([,v])=>typeof v==='string')),e.target)});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='q'){U.q=t.value;U.show=60;render()}else if(t.id==='aq'){U.aq=t.value;U.show=60;render()}else if(t.id==='nick')U.nick=t.value;else if(t.name==='name'&&t.form.dataset.f==='binder')designShow(t.form);else if(t.id==='final')due();else if(t.id==='pf')showPrints();else if(t.id==='find')suggest()});
+document.addEventListener('change',async e=>{const t=e.target;
+ if(t.id==='bin'){const f=t.value==='home'?{page:'',slot:''}:free(t.value);$('page').value=f.page;$('slot').value=f.slot}
+ else if(t.id==='fin'&&after?.c){const m=mktOf(after.c,t.value);$('mk').textContent='Market: '+(m==null?'unknown':usd(m));if(m!=null)$('panel').querySelector('[name=price]').value=(m/100).toFixed(2)}
+ else if(t.closest('form[data-f=binder]')){if(t.name==='photo'&&t.files[0])t.form.art.value='photo';designShow(t.form)}
+ else if(t.id==='scenepic'&&t.files[0]){try{await putPic('pscene',await shrink(t.files[0],1200));Object.assign(S,{scene:'pscene',ownScene:true});await applyLook();save();render();toast('Your picture is on the front of the shop.')}catch{toast('That picture could not be read.')}}
+ else if(t.id==='dtype')dealShow();else if(t.id==='who')rewardShow();
+ else if(t.id==='reward'){$('final').value=(Math.max(0,after.o.total-(t.checked?S.loyal.worth:0))/100).toFixed(2);due()}else if(t.id==='credit')due();
+ else if(t.id==='restore'&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());if(j.app!=='card-shop'||!Array.isArray(j.state?.items))throw 0;if(!confirm(`Replace everything here with the backup (${j.state.items.length} card entries, ${j.state.orders.length} orders)?`)){t.value='';return}await putBack(j.state,j.photos);if(info)await fromCatalog();toast('Restored. Tap Update prices and art when online to get the pictures back.')}catch{t.value='';toast('That is not a card shop backup file.')}}});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='aq'&&U.aq.trim())return A.lookany();if(e.key==='Escape'&&$('sheet').classList.contains('on'))close();const t=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(t&&document.body.classList.contains('reading')&&!$('sheet').classList.contains('on')&&!/INPUT|SELECT/.test(e.target.tagName))A.pg({d:t})});
+// Swipe to turn binder pages.
+let sx=0,sy=0,swiping=false;
+document.addEventListener('touchstart',e=>{swiping=e.touches.length===1&&!!e.target.closest('.book');sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
+document.addEventListener('touchend',e=>{if(!swiping)return;swiping=false;const dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;if(Math.abs(dx)>55&&Math.abs(dx)>1.6*Math.abs(dy))A.pg({d:dx<0?1:-1})},{passive:true});
+// Android's back button closes pop-ups and never leaves the buyer side.
+let holding=false;
+function hold(){if(!holding){holding=true;history.pushState({shop:1},'')}}
+addEventListener('popstate',()=>{holding=false;const up=$('sheet').classList.contains('on');if(up)close();else if(U.side==='buyer'){if($('done').classList.contains('on'))return hold();if(U.q||U.btab!=='front')A.btab({t:'front'})}else return history.back();hold()});
+// Installing and updating (only on the web version).
+let asking=null;const update={ready:false,go:false,reg:null};
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();asking=e});
+addEventListener('appinstalled',()=>{askToStay();if(U.side==='seller')render()});
+if(WEB&&'serviceWorker'in navigator){
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(update.go)location.reload()});
+ navigator.serviceWorker.register('sw.js').then(r=>{update.reg=r;const see=()=>{if(r.waiting&&navigator.serviceWorker.controller&&!update.ready){update.ready=true;if(U.side==='seller')render()}};see();r.addEventListener('updatefound',()=>r.installing?.addEventListener('statechange',see));const check=()=>{if(navigator.onLine&&!document.hidden)r.update().catch(()=>{})};setInterval(check,36e5);document.addEventListener('visibilitychange',check)}).catch(()=>{})}
+(async()=>{
+ try{await openDB();const s=await req(kv().get('state'));if(s)S={...fresh(),...s}}catch{warn='This browser can\'t save data here. Open the shop in Chrome before adding cards.'}
+ applyLook();try{await openCat()}catch{info=null}
+ if(S.pin)A.tobuyer();else render();
+ askToStay().then(()=>{if(U.tab==='settings')render()});keepCopy().catch(()=>{});
+ if(cdb&&(!info||WEB&&navigator.onLine&&Date.parse(catDate)-Date.parse(info.date)>864e5))await run(bundled);else if(info&&S.items.some(i=>i.sid&&i.artist==null))await fromCatalog().then(()=>render());
+ if(info&&navigator.onLine&&Date.now()-S.checked>72e6)refresh(true)})();
+}
