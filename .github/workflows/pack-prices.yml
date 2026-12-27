@@ -1,0 +1,31 @@
+name: Pack prices
+# Saves the day's market prices of sealed packs in catalog/packs.json, which every shop reads.
+# The prices are new at about 20:00 UTC. The second visit only matters when the first one came too early or failed.
+on:
+  schedule:
+    - cron: "23 21 * * *"
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/packs.py, .github/workflows/pack-prices.yml]
+permissions:
+  contents: write
+concurrency:
+  group: pack-prices
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/packs.py
+      - name: Save them
+        run: |
+          git add catalog/packs.json tools/pack-products.json
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update pack prices"
+          git pull --rebase origin main
+          git push origin HEAD:main
