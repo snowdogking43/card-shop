@@ -6,6 +6,8 @@
 - Never add pictures of sealed packs here. They belong to Wizards of the Coast, so the seller keeps them on the tablet and adds them with the **Photo** box on each pack.
 - The app must work with no internet. Anything new that it needs has to be a file in `fonts/`, `art/` or `icons/`, or be added to `shell()` in `tools/build.py`.
 - A click on `data-a="x"` runs `A.x`, a form with `data-f="x"` runs `F.x`, and seller tabs are in `T`. Put text through `esc()`. Money is whole cents.
+- `ledger()` in `app.js` is the only place that decides what counts as money in or out. The gauge, chart, Money tab and Stats all use it.
+- `log.js` reads the quick log's notes. It has no screen and no storage. Give every new phrase it should understand a line in `tests/notes.js`. When it can't tell, the app asks. It never guesses.
 - The box someone is typing in must never be rebuilt, or Android's keyboard drops letters. `weave()` takes care of that.
 - Scryfall's picture rules: don't cover or crop the artist and copyright line on a card, don't recolor or stretch it, and credit the artist where only the art is shown.
 - Words on screen are for a busy seller and their buyers: short, plain, no jargon.

@@ -1,9 +1,8 @@
 #!/bin/sh
-# Runs every test side by side. Needs internet, because the shop is checked against the real Scryfall.
+# Runs every test, six at a time with the slowest first. Needs internet, because the shop is checked against the real Scryfall.
 cd "$(dirname "$0")" || exit 1
 out=$(mktemp -d)
-for t in shop wants packs trade catalog search art pics app design; do (timeout 150 node $t.js >"$out/$t" 2>&1) & done
-wait
+printf '%s\n' app money wants design prices art shop trade catalog search packs pics notes | xargs -P 6 -I{} sh -c 's=$(date +%s); timeout 150 node "$1.js" >"$2/$1" 2>&1 || echo "FAIL $1 did not finish cleanly" >>"$2/$1"; echo "$1 $(($(date +%s)-s))s" >>"$2/.times"' _ {} "$out"
 grep -h FAIL "$out"/*; grep -hE '[0-9]+ passed' "$out"/*
-[ "$1" = -v ] && cat "$out"/*
+[ "$1" = -v ] && cat "$out"/* "$out/.times"
 ! grep -q FAIL "$out"/*

@@ -1,6 +1,6 @@
 # Card Shop
 
-A card shop that runs on one Android tablet. Buyers flip through binders, see pictures and prices, and fill a cart. The seller's side, behind a PIN, keeps track of stock, trade-ins, sealed packs, a want list, deals, points and sales. After the first visit it works with no internet, and that includes looking up any printed Magic card.
+A card shop that runs on one Android tablet. Buyers flip through binders, see pictures and prices, and fill a cart. The seller's side, behind a PIN, keeps track of stock, trade-ins, sealed packs, a want list, deals, points and sales. A quick log takes notes like "sold 2 star trek packs 10", and the Money tab shows how far the shop is from making a profit. After the first visit it works with no internet, and that includes looking up any printed Magic card.
 
 ## Put it on a tablet
 
@@ -29,7 +29,8 @@ Publish by pushing to `main`. The next time a tablet is online, the seller sees 
 
 | File | What it is |
 |---|---|
-| `app.js` | The whole app |
+| `app.js` | The app |
+| `log.js` | Turns a quick note about a sale, purchase or trade into money and stock |
 | `style.css` | How it looks, with the five garden looks at the top |
 | `sw.js` | Keeps the app on the tablet, so it opens with no internet |
 | `symbols.js`, `fonts/` | Lettering, mana symbols and set symbols (`tools/symbols.py`) |

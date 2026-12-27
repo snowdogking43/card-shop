@@ -14,7 +14,7 @@ test('picture downloads',async({p,c,a,ok,T,txt,tab,said,toast,start})=>{
  await a('tobuyer');ok('buyers never see it',await p.locator('.cprog').count()===0);await a('lock');
  await c.setOffline(true);await waiting();const n1=await db('saved','n');await c.setOffline(false);await going(n1);ok('short drop: waits, then carries on by itself',n1>0,n1+' before');
  await reopen();ok('closed half way: offers to continue',await stopped());await p.click('.note [data-a=getpics]');await going(n1);await p.click('.note [data-a=stopjob]');await p.waitForFunction(()=>!document.querySelector('.cprog'),null,{timeout:20000});ok('pausing on purpose: no reminder',!await stopped());await reopen();ok('and none after reopening',!await stopped());
- await db('forget');await reopen();ok('half a set from an older version: offers to continue',await stopped());await a('nopics');const hid=!await stopped();await reopen();ok('Not now is remembered',hid&&!await stopped());
+ await db('forget');await reopen();ok('half a set from an older version: offers to continue',await stopped());await a('nopics');const hid=!await stopped();await T(300);await reopen();ok('Not now is remembered',hid&&!await stopped());
  // What an offline search shows.
  const got=await db('one','n');await c.setOffline(true);await find(got[2]+' '+got[3]);ok('saved picture shows offline',await wide()===488&&!await p.isVisible('#nopic'),got[1]);await a('close');
  await find('lea 233');ok('picture not saved: says why and where to get it',await wide()===0&&await p.isVisible('#nopic')&&/All cards/.test(await txt('#nopic')));await a('close');await find('trc 499');ok('own card shows its sharp picture in search',await wide()===672);await a('close');
