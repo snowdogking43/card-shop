@@ -12,6 +12,7 @@ A card shop that runs on one Android tablet. Buyers flip through binders, see pi
 ## Where everything is kept
 
 - Cards, sales, buyers and settings stay on the tablet, in Chrome's storage for this website. Nothing is sent anywhere, and this repository never holds any of it.
+- Sealed packs show a drawn wrapper. If you have pictures of the real ones, put them in a .zip with names like `Star Trek - Play Booster 1.webp` and tap **Load pack pictures**. They stay on your device.
 - The internet is only used for card pictures and prices from [Scryfall](https://scryfall.com), a short list of sealed pack prices from this project, and app updates.
 - The app keeps one safety copy a day for 14 days, and asks Android not to clear its storage.
 - If the tablet is lost, or Chrome's site data is cleared, only a backup file can bring the shop back. In the app: **Settings**, then **Send a backup**.
