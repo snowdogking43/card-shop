@@ -60,6 +60,7 @@ small,.soft{color:var(--soft);font-size:14.5px}small{display:block;line-height:1
 /* ---- card pictures; when one is missing, a drawn card stands in ---- */
 .pic{display:block;width:100%;aspect-ratio:488/680;border-radius:4.75%/3.5%;overflow:hidden;padding:0;min-height:0;background:none;position:relative;container-type:inline-size;box-shadow:0 1px 2px #0003,0 4px 10px #0002;flex:none}
 .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pic.whole{aspect-ratio:5/7;overflow:visible;box-shadow:none;border-radius:0}.pic.whole img{object-fit:contain;filter:drop-shadow(0 1px 1px #0003) drop-shadow(0 5px 8px #0003)}
 .face{position:absolute;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:2.5cqw;padding:5.5cqw;background:linear-gradient(160deg,var(--cloth),var(--cloth2));color:#2b2416;text-align:left;font-weight:700;border:2.6cqw solid #17140f;border-radius:4.75%/3.5%}
 .face>*{background:#fbf5e3;border-radius:2.4cqw;padding:1.4cqw 3cqw;overflow:hidden}
 .face b{font:400 8.2cqw/1.15 Caprasimo,serif;display:flex;justify-content:space-between;gap:2cqw;align-items:center;max-height:21cqw}.face .cost{white-space:nowrap;font-size:7cqw;font-family:Nunito}

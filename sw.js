@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the tablet so it opens with no internet.
 // stamped by tools/build.py
-const V='9da4d088';
+const V='985835ad';
 const FILES=["./", "style.css", "symbols.js", "app.js", "manifest.webmanifest", "art/bloom-blossom.webp", "art/bloom-meadow.webp", "art/bloom-moon.webp", "art/bloom-pond.webp", "art/bloom-sunflower.webp", "art/fringe-blossom.webp", "art/fringe-meadow.webp", "art/fringe-moon.webp", "art/fringe-pond.webp", "art/fringe-sunflower.webp", "art/posy-cherry.webp", "art/posy-cornflower.webp", "art/posy-daisy.webp", "art/posy-fern.webp", "art/posy-lily.webp", "art/posy-moon.webp", "art/posy-poppy.webp", "art/posy-rose.webp", "art/posy-sunflower.webp", "art/pressed.webp", "art/scene-blossom.webp", "art/scene-meadow.webp", "art/scene-moon.webp", "art/scene-pond.webp", "art/scene-sunflower.webp", "fonts/caprasimo.woff2", "fonts/mana.woff2", "fonts/nunito.woff2", "fonts/sets.woff2", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-mask-512.png"];
 const NAME='card-shop-'+V,HOME=new URL('./',location).href;
 // Saves every file of this version. If the website is still halfway through publishing, nothing is saved and it is tried again later.

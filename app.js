@@ -200,7 +200,7 @@ const ic=n=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${P
 const btn=(a,t,c='',x='')=>`<button class="${c}" data-a="${a}" ${x}>${t}</button>`;
 const bloom='<i class="bloom"></i>',emblem=()=>S.logo?`<span class="pic logo" data-pic="${esc(S.logo)}"></span>`:bloom;
 const blank=(flower,title,text,more='')=>`<div class="blank" data-flower="${flower}"><i class="posy"></i><h3 style="margin:6px 0 0">${title}</h3><p class="soft">${text}</p>${more}</div>`;
-const packet=b=>b.pic?pic(b,'div'):`<div class="packet" data-flower="${b.flower||FLOWERS[(S.bundles.filter(x=>x.kind==='pack').indexOf(b)*3+4)%9][0]}"><b ${b.name.length>12?'class="tight"':''}>${esc(b.name)}</b>${setMark(packCode(b.name))||`<i class="ss">${bloom}</i>`}<span class="kind">${esc(b.what)}</span><i class="posy"></i></div>`;
+const packet=b=>b.pic?`<div class="pic whole" aria-label="${esc(b.name)}" data-pic="${esc(b.pic)}"></div>`:`<div class="packet" data-flower="${b.flower||FLOWERS[(S.bundles.filter(x=>x.kind==='pack').indexOf(b)*3+4)%9][0]}"><b ${b.name.length>12?'class="tight"':''}>${esc(b.name)}</b>${setMark(packCode(b.name))||`<i class="ss">${bloom}</i>`}<span class="kind">${esc(b.what)}</span><i class="posy"></i></div>`;
 const bouquet=b=>b.pic?pic(b,'div'):`<div class="bouquet" data-flower="${b.flower||FLOWERS[(S.bundles.filter(x=>x.kind!=='pack').indexOf(b)*4+4)%9][0]}"><i class="posy"></i></div>`;
 async function applyLook(){const l=S.theme||(dark.matches?'moon':'meadow');root.dataset.look=l;try{localStorage.look=l}catch{}document.querySelector('meta[name=theme-color]').content=getComputedStyle(root).getPropertyValue('--band').trim();const u=S.scene&&await picURL(S.scene);if(u)root.style.setProperty('--scene',`url(${u})`);else root.style.removeProperty('--scene')}
 dark.addEventListener('change',()=>applyLook());
@@ -369,9 +369,17 @@ function orderForm(o){
  open(`${head}<form data-f="sell" data-n="${o.n}"><div class="f"><label>Buyer<select name="who" id="who"><option value="">No rewards account</option>${o.nick&&!p?`<option value="+" selected>New: ${esc(o.nick)}</option>`:''}${S.people.map(x=>`<option value="${x.id}" ${x===p?'selected':''}>${esc(x.name)} (${x.pts} points)</option>`).join('')}</select></label><label>Paid with<select name="pay">${PAY.map(x=>`<option>${x}</option>`).join('')}</select></label>${cash('Final price ($)','total',o.total,'required id="final"')}</div><label class="ck" id="rw" hidden><input type="checkbox" name="reward" id="reward"><span>Use ${S.loyal.need} points for ${usd(S.loyal.worth)} off</span></label><label class="ck" id="cr" hidden><input type="checkbox" name="credit" id="credit"><span id="crt"></span></label><p class="pr" id="due"></p><div class="row"><button class="pk">Paid, finish sale</button>${btn('close','Not yet','','type="button"')}${btn('cancel','Cancel order','bad',`type="button" data-n="${o.n}"`)}</div></form>`);after={o};rewardShow()}
 function rewardShow(){const p=S.people.find(p=>p.id===$('who').value),can=!!p&&p.pts>=S.loyal.need&&after.o.total>0;$('rw').hidden=!can;if(!can&&$('reward').checked){$('reward').checked=false;$('final').value=(after.o.total/100).toFixed(2)}const c=p?.credit||0;$('cr').hidden=!c;$('credit').checked=c>0&&after.o.total>0;$('crt').textContent=`Use store credit (${usd(c)} available)`;due()}
 function due(){const p=S.people.find(p=>p.id===$('who').value),t=cents($('final').value)||0,c=$('credit').checked?Math.min(p?.credit||0,t):0;$('due').textContent='Collect '+usd(t-c)}
-async function shrink(file,top=900){const b=await createImageBitmap(file),s=Math.min(1,top/b.height),c=document.createElement('canvas');c.width=b.width*s;c.height=b.height*s;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,'image/jpeg',.85))}
+// The part of a product picture that isn't empty background. A photo of a real scene has no plain edge, so it stays whole.
+function inside(b){
+ const k=Math.min(1,480/Math.max(b.width,b.height)),w=Math.max(1,Math.round(b.width*k)),h=Math.max(1,Math.round(b.height*k)),c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.drawImage(b,0,0,w,h);
+ const d=g.getImageData(0,0,w,h).data,at=(x,y)=>(y*w+x)*4,clear=d[3]<16,plain=n=>clear?d[n+3]<16:d[n+3]>239&&Math.max(...[0,1,2].map(i=>Math.abs(d[n+i]-d[i])))<14,all=[0,0,b.width,b.height];
+ if(![at(w-1,0),at(0,h-1),at(w-1,h-1)].every(plain))return all;
+ let l=w,t=h,r=-1,m=-1;for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(!plain(at(x,y))){l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);m=Math.max(m,y)}
+ return(r-l)*(m-t)<w*h*.05?all:[l/k,t/k,Math.min(b.width-l/k,(r-l+1)/k),Math.min(b.height-t/k,(m-t+1)/k)]}
+// JPEG has no see-through parts, so anything else is kept as WebP.
+async function shrink(file,top=900,trim){const b=await createImageBitmap(file),[x,y,w,h]=trim?inside(b):[0,0,b.width,b.height],s=Math.min(1,top/h),c=document.createElement('canvas');c.width=Math.round(w*s);c.height=Math.round(h*s);const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(b,x,y,w,h,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,file.type==='image/jpeg'?'image/jpeg':'image/webp',.9))}
 const toB64=b=>new Promise(r=>{const f=new FileReader;f.onload=()=>r(f.result);f.readAsDataURL(b)});
-async function photo(f,x){const ph=f?.files[0];if(ph)try{await putPic('p'+x.id,await shrink(ph));x.pic='p'+x.id}catch{toast('That photo could not be read.')}}
+async function photo(f,x){const ph=f?.files[0];if(ph)try{await putPic('p'+x.id,x.kind==='pack'?await shrink(ph,1400,true):await shrink(ph));x.pic='p'+x.id}catch{toast('That photo could not be read.')}}
 
 // ---- saving forms ----
 const F={
