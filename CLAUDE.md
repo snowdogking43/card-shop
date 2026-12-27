@@ -3,6 +3,7 @@
 - People sell from the live website, and every push to `main` publishes it. Run `python3 tools/build.py` after any change, then `tests/all.sh`. Without the build step tablets never see the update.
 - The seller's data exists only on their tablet, in the IndexedDB databases `card-shop` and `card-catalog`. Never rename those, their stores, or the `state` key. Give new fields a default in `fresh()`. Data and backups from every older version must keep working.
 - This repository is public. Keep names, places, contact details, and real stock or sales out of it, commits included.
+- Never add pictures of sealed packs here. They belong to Wizards of the Coast, so the seller keeps them on the tablet and adds them with the **Photo** box on each pack.
 - The app must work with no internet. Anything new that it needs has to be a file in `fonts/`, `art/` or `icons/`, or be added to `shell()` in `tools/build.py`.
 - A click on `data-a="x"` runs `A.x`, a form with `data-f="x"` runs `F.x`, and seller tabs are in `T`. Put text through `esc()`. Money is whole cents.
 - The box someone is typing in must never be rebuilt, or Android's keyboard drops letters. `weave()` takes care of that.
