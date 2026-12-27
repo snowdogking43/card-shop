@@ -557,7 +557,7 @@ sell(d,f){const o=S.orders.find(o=>o.n===+f.dataset.n);if(!o||o.status!=='open')
 function toSeller(){if(pricePacks())save();U.side='seller';U.tab=openOrders().length?'orders':'cards';U.show=60;$('done').classList.remove('on');if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});render()}
 // Backups are one text file holding the shop and any photos you took.
 async function packBackup(){const photos={},keys=new Set([S.logo,S.ownScene&&'pscene',...[...S.items,...S.look,...S.bundles,...S.binders].filter(i=>i.pic==='p'+i.id).map(i=>i.pic)].filter(Boolean));for(const k of keys)if(db){const b=await req(pics().get(k));if(b)photos[k]=await toB64(b)}const at=Date.now();return{at,text:JSON.stringify({app:'card-shop',state:{...S,backup:at},photos})}}
-async function putBack(state,photos={}){await keepCopy(' before restore').catch(()=>{});const r=S.rev;S={...fresh(),...state,rev:r};for(const[k,v]of Object.entries(photos))await putPic(k,await(await fetch(v)).blob());applyLook();save();render()}
+async function putBack(state,photos={}){await keepCopy(' before restore').catch(()=>{});const r=S.rev;S={...fresh(),...state,rev:r};for(const[k,v]of Object.entries(photos))await putPic(k,await(await fetch(v)).blob());applyLook();pricePacks();save();render()}
 const stamp=t=>{S.backup=t;save();render()};
 
 // ---- buttons ----
