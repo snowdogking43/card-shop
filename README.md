@@ -12,7 +12,7 @@ A card shop that runs on one Android tablet. Buyers flip through binders, see pi
 ## Where everything is kept
 
 - Cards, sales, buyers and settings stay on the tablet, in Chrome's storage for this website. Nothing is sent anywhere, and this repository never holds any of it.
-- The internet is only used for card pictures and prices from [Scryfall](https://scryfall.com), and for app updates.
+- The internet is only used for card pictures and prices from [Scryfall](https://scryfall.com), a short list of sealed pack prices from this project, and app updates.
 - The app keeps one safety copy a day for 14 days, and asks Android not to clear its storage.
 - If the tablet is lost, or Chrome's site data is cleared, only a backup file can bring the shop back. In the app: **Settings**, then **Send a backup**.
 
@@ -35,13 +35,13 @@ Publish by pushing to `main`. The next time a tablet is online, the seller sees 
 | `sw.js` | Keeps the app on the tablet, so it opens with no internet |
 | `symbols.js`, `fonts/` | Lettering, mana symbols and set symbols (`tools/symbols.py`) |
 | `art/`, `icons/` | The drawings, all made by `tools/art.js` |
-| `catalog/` | Every printed Magic card, about 7 MB (`tools/catalog.py` makes a fresh one) |
+| `catalog/` | Every printed Magic card, about 7 MB (`tools/catalog.py` makes a fresh one), and the day's sealed pack prices (`tools/packs.py`, run every day by `.github/workflows/pack-prices.yml`) |
 | `tests/` | Clicks through the app the way a person would |
 
 `python3 tools/build.py --single shop.html` also makes one file that works without a website.
 
 ## Credits
 
-Card data, prices and pictures come from [Scryfall](https://scryfall.com). Magic: The Gathering card names, text, art, and mana and set symbols belong to Wizards of the Coast. This is an unofficial project, not made or endorsed by Wizards of the Coast or Scryfall.
+Card data, prices and pictures come from [Scryfall](https://scryfall.com). Sealed pack prices are TCGplayer's, by way of [TCGCSV](https://tcgcsv.com). Thank you both! Magic: The Gathering card names, text, art, and mana and set symbols belong to Wizards of the Coast. This is an unofficial project, not made or endorsed by Wizards of the Coast or Scryfall.
 
 Mana symbols use [Mana](https://github.com/andrewgioia/mana) and set symbols use [Keyrune](https://github.com/andrewgioia/keyrune), both by Andrew Gioia. The lettering is Caprasimo and Nunito. All four fonts are under the SIL Open Font License: see `FONT-LICENSES.txt`.

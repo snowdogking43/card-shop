@@ -72,10 +72,11 @@ function cut(s){
    else out.push({w:p})}}
  return out}
 
-const packKind=s=>{const w=plain(s);return/collector/.test(w)?'collector':/jump/.test(w)?'jumpstart':/\bset\b/.test(w)?'set':/draft/.test(w)?'draft':/theme/.test(w)?'theme':/play/.test(w)?'play':''};
-const RANK=['play','draft','','set','jumpstart','theme','collector'];
+const packKind=s=>{const w=plain(s);return/omega/.test(w)?'omega':/pre-?release/.test(w)?'prerelease':/promo/.test(w)?/foil/.test(w)?'foilpromo':'promo':/collector/.test(w)?'collector':/jump/.test(w)?'jumpstart':/\bset\b/.test(w)?'set':/draft/.test(w)?'draft':/theme/.test(w)?'theme':/play/.test(w)?'play':''};
+const RANK=['play','draft','','set','jumpstart','theme','promo','foilpromo','prerelease','collector','omega'];
+const NAMED={collector:'Collector Booster',omega:'Collector Booster Omega',draft:'Draft Booster',set:'Set Booster',jumpstart:'Jumpstart Booster',theme:'Theme Booster',prerelease:'Prerelease Pack',promo:'Promo Pack',foilpromo:'Foil Promo Pack'};
 // The same product however it was typed: "play", "Play Booster" and "play booster pack" are one thing, a promo pack is another.
-const packKey=(name,what)=>noThe(squash(name))+'|'+(/^(play|collectors?|draft|set|jumpstart|theme|boosters?|packs?|sealed|english|[^a-z0-9])*$/.test(plain(what))?packKind(what):squash(what));
+const packKey=(name,what)=>noThe(squash(name))+'|'+(/^(play|collectors?|omega|draft|set|jumpstart|theme|pre-?release|promo|foil(?=.*promo)|boosters?|packs?|sealed|english|[^a-z0-9])*$/.test(plain(what))?packKind(what):squash(what));
 
 function readNote(text,shop){
  const now=shop.now||Date.now(),[s,at]=dayIn(plain(text),now),T=cut(s),num=t=>t&&(t.n??UNIT[t.w]??TENS[t.w]);
@@ -116,11 +117,11 @@ function readNote(text,shop){
   const settle=(name,kind,x,y,hitN)=>{const k=noThe(squash(name)),by=l=>l.filter(p=>noThe(squash(p.name))===k&&(!kind||packKind(p.what)===kind)).sort((p,q)=>RANK.indexOf(packKind(p.what))-RANK.indexOf(packKind(q.what)));
    const n=hitN||count(x,y);use(x,y);const mineOf=by(way<0?stock.filter(p=>p.qty>0):stock),known=by(list)[0]||mineOf[0],key=known&&packKey(known.name,known.what);
    if(way<0)res.out.push({k:'b',n,name,what:known?.what||'',ids:mineOf.map(p=>p.id)});
-   else res.packs.push({n,name:known?.name||name,what:known?.what||({collector:'Collector Booster',draft:'Draft Booster',set:'Set Booster',jumpstart:'Jumpstart Booster',theme:'Theme Booster'}[kind]||'Play Booster'),ids:mineOf.filter(p=>packKey(p.name,p.what)===key).map(p=>p.id)})};
+   else res.packs.push({n,name:known?.name||name,what:known?.what||NAMED[kind]||'Play Booster',ids:mineOf.filter(p=>packKey(p.name,p.what)===key).map(p=>p.id)})};
   for(let i=a;i<b;i++){
-   const w=word(i),lone=/^collectors?$/.test(w)&&!PACK.has(word(i+1))&&(!word(i+1)||STOP.has(word(i+1)));if(T[i].used||!PACK.has(w)&&!lone)continue;
+   const w=word(i),lone=/^(collectors?|prereleases?|omegas?)$/.test(w)&&!PACK.has(word(i+1))&&(!word(i+1)||STOP.has(word(i+1)));if(T[i].used||!PACK.has(w)&&!lone)continue;
    let x=i,y=i+1;while(y<b&&PACK.has(word(y)))y++;if(BOX.has(word(y))){use(x,y+1);continue}
-   while(x>a&&/^(play|collectors?|draft|set|jumpstart|theme|sealed|foil)$/.test(word(x-1))&&!T[x-1].used)x--;
+   while(x>a&&/^(play|collectors?|omega|draft|set|jumpstart|theme|prerelease|promo|sealed|foil)$/.test(word(x-1))&&!T[x-1].used)x--;
    const kind=packKind(T.slice(x,y).map(t=>t.w).join(' '));let hit=null;
    const tryAt=(p,q)=>{if(p<a||q>b||!free(p,q)||T.slice(p,q).some(t=>t.sep&&!/[a-z]/.test(t.w)))return;const j=noThe(glue(p,q)),ex=digits(p,q);if(j.length<3)return;for(const[k,name]of names){if(!near(j,k,ex))continue;const d=j===k?0:1;if(!hit||d<hit.d||d===hit.d&&k.length>hit.k.length)hit={d,k,name,p,q}}};
    for(let l=1;l<=8;l++)tryAt(x-l,x);
@@ -132,6 +133,8 @@ function readNote(text,shop){
     if(j.length>2)for(const[k,name]of names)if(k.includes(j)){hit={name,p,q};break}}
    if(hit)settle(hit.name,kind,Math.min(hit.p,x),Math.max(hit.q,y),hit.n);
    else if(way<0&&stock.length){const l=stock.filter(p=>p.qty>0&&(!kind||packKind(p.what)===kind));const n=count(x,y);use(x,y);res.out.push({k:'b',n,name:'',ids:l.map(p=>p.id),unsure:l.length!==1})}
+   // "won 2 packs": the app asks which ones.
+   else if(way>0&&PACK.has(w)&&word(y)!=='of'){const n=count(x,y);use(x,y);res.packs.push({n,name:'',what:'',kind,ids:[],unsure:true})}
    i=y-1}
   // "sold 2 star trek for 10": the set name alone will do for a pack in stock, unless another word says it's something else.
   if(way<0)for(const[k,name]of names)if(stock.some(p=>p.qty>0&&noThe(squash(p.name))===k))for(let l=1;l<=8;l++)for(let i=a;i+l<=b;i++)if(free(i,i+l)&&!T.slice(i,i+l).some(t=>t.verb)&&near(noThe(glue(i,i+l)),k,digits(i,i+l))&&(!word(i+l)||STOP.has(word(i+l))))settle(name,'',i,i+l)}

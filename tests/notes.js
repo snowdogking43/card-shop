@@ -11,7 +11,7 @@ const shop={now,card:k=>names.get(k),
  list:[{name:'Star Trek',what:'Play Booster',mkt:487},{name:'Star Trek',what:'Collector Booster',mkt:2710},{name:'The Hobbit',what:'Play Booster',mkt:760},{name:'Reality Fracture',what:'Play Booster',mkt:430},{name:"Marvel's Spider-Man",what:'Play Booster',mkt:600},{name:"Marvel's Spider-Man",what:'Collector Booster',mkt:3400},{name:'Dominaria United',what:'Draft Booster',mkt:450},{name:'Dominaria United',what:'Set Booster',mkt:520},{name:'Dominaria',what:'Booster',mkt:900}]};
 // Short form of an answer: kind, money with its sign, then what left (-) and what came in (+).
 const say=(t,o={})=>{const r=readNote(t,{...shop,...o}),d=r.at?new Date(r.at):null;return[r.kind||'?',r.cents==null?'?':r.cents===0?'0':(r.dir>0?'+':r.dir<0?'-':'~')+(r.cents/100).toFixed(2)+(r.listed?' listed':''),
- ...r.out.map(x=>`-${x.n} ${x.unsure?'unsure':x.ids[0]||'none:'+x.name}`),...r.packs.map(x=>`+${x.n} ${x.name}/${x.what}${x.ids[0]?'='+x.ids[0]:''}`),...r.got.map(x=>`+${x.n} ${x.name}${x.known?'':'?'}`),...(r.who?['@'+r.who]:[]),...(d?[`${d.getMonth()+1}/${d.getDate()}`]:[])].join(' | ')};
+ ...r.out.map(x=>`-${x.n} ${x.unsure?'unsure':x.ids[0]||'none:'+x.name}`),...r.packs.map(x=>x.unsure?`+${x.n} unsure${x.kind?' '+x.kind:''}`:`+${x.n} ${x.name}/${x.what}${x.ids[0]?'='+x.ids[0]:''}`),...r.got.map(x=>`+${x.n} ${x.name}${x.known?'':'?'}`),...(r.who?['@'+r.who]:[]),...(d?[`${d.getMonth()+1}/${d.getDate()}`]:[])].join(' | ')};
 const T=[
  // Sales
  ['sold 2 star trek packs for 10','sold | +10.00 | -2 st'],
@@ -88,7 +88,13 @@ const T=[
  ['cracked a hobbit pack got rhystic study','opened | 0 | -1 ho | +1 Rhystic Study'],
  ['won 3 star trek packs','won | 0 | +3 Star Trek/Play Booster=st'],
  ['won 2 reality fracture packs, entry fee 10','won | -10.00 | +2 Reality Fracture/Play Booster=rf'],
- ['won 2 packs at friday night magic','won | 0'],
+ ['won 2 packs at friday night magic','won | 0 | +2 unsure'],
+ ['won 2 promo packs','won | 0 | +2 unsure promo'],
+ ['won a star trek promo pack','won | 0 | +1 Star Trek/Promo Pack'],
+ ['won star trek foil promo pack','won | 0 | +1 Star Trek/Foil Promo Pack'],
+ ['bought star trek prerelease 25','bought | -25.00 | +1 Star Trek/Prerelease Pack'],
+ ['bought 6 packs 30','bought | -30.00 | +6 unsure'],
+ ['bought pack of gum 2','bought | -2.00'],
  // Not enough to go on, so the app has to ask
  ['binders 24.50','? | ?24.50'],
  ['',"? | ?"],
