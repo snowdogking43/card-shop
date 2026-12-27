@@ -21,4 +21,4 @@ exports.test=async(name,fn,{site=ROOT,file='',context={}}={})=>{
   offline:async()=>{await c.setOffline(true);if(srv){await srv.stop()}},online:async()=>{if(!file){srv=await serve(site,+new URL(url).port)}await c.setOffline(false)},
   wide:()=>p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),pics:s=>p.locator(s+' .pic img').count()};
  try{await fn(t)}catch(e){fails++;console.log(`FAIL ${name}: stopped`,e.message.slice(0,700))}
- await b.close();if(srv)await srv.stop().catch(()=>{});console.log(`${name}: ${passed} passed, ${fails} failed`);process.exitCode=fails?1:0};
+ await b.close();if(srv)await srv.stop().catch(()=>{});console.log(`${name}: ${passed} passed, ${fails} failed`);if(fails)process.exitCode=1};
