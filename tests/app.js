@@ -1,7 +1,7 @@
 // The installed app: manifest, opening with no internet, updates, Back button, safety copies, sharing a backup.
 const {test,tmp,ROOT}=require('./kit'),fs=require('fs'),path=require('path'),{execFileSync}=require('child_process');
 // A copy of the site, so the update can be tested without touching the real one.
-const site=path.dirname(tmp('x'));for(const n of['index.html','sw.js','style.css','symbols.js','log.js','app.js','manifest.webmanifest','art','fonts','icons','catalog','tools'])fs.cpSync(path.join(ROOT,n),path.join(site,n),{recursive:true});
+const site=path.dirname(tmp('x'));for(const n of['index.html','sw.js','style.css','symbols.js','log.js','find.js','app.js','manifest.webmanifest','art','fonts','icons','catalog','tools'])fs.cpSync(path.join(ROOT,n),path.join(site,n),{recursive:true});
 const build=()=>execFileSync('python3',[path.join(site,'tools/build.py')]);
 test('installed app',async({p,c,a,ok,T,txt,tab,said,toast,start,url,offline,online,pin,save,binder})=>{
  await start();const m=await p.evaluate(async()=>{const l=document.querySelector('link[rel=manifest]').href,j=await(await fetch(l)).json(),icons=[];for(const i of j.icons){const im=new Image;im.src=new URL(i.src,l);await im.decode();icons.push(`${im.naturalWidth}x${im.naturalHeight}`===i.sizes&&i.purpose)}return{j,icons}});

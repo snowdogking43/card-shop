@@ -6,9 +6,10 @@ Without a path it downloads Scryfall's daily "default cards" file (about 56 MB).
 
 Row: id, name, set code, number, prices in cents (regular, foil, etched), finish bits
 (1 regular, 2 foil, 4 etched), "type line\\nrules text", has a picture (1/0),
-release date (0 = same as its set), mana cost, colors, rarity letter, artist.
+release date (0 = same as its set), mana cost, colors, rarity letter, artist, and for the few cards
+with another name printed on them, that name (app.js akaOf() must pick the same one).
 """
-import gzip, json, pathlib, sys, urllib.request
+import gzip, json, pathlib, re, sys, unicodedata, urllib.request
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "catalog"
 UA = {"User-Agent": "card-shop-catalog/1.0", "Accept": "*/*"}
@@ -26,6 +27,18 @@ def source():
 
 def cents(v):
     return None if v is None else round(float(v) * 100)
+
+
+def plain(s):
+    s = "".join(c for c in unicodedata.normalize("NFD", s) if not "\u0300" <= c <= "\u036f")
+    return re.sub("[^a-z0-9]+", " ", re.sub("['’‘`´]", "", s).lower().replace("æ", "ae").replace("œ", "oe").replace("ø", "o").replace("ß", "ss")).strip()
+
+
+def printed(c, faces):
+    """The name on the card itself when it isn't the usual one, like Scrounging Deathclaw for Tarmogoyf."""
+    of = lambda k: c.get(k) or " // ".join(f[k] for f in faces if f.get(k))
+    n = of("flavor_name") or of("printed_name")
+    return n if n and re.search("[a-z]{2}", plain(n)) and plain(n) != plain(c["name"]) else ""
 
 
 def main():
@@ -51,7 +64,7 @@ def main():
             c.get("mana_cost") or " // ".join(filter(None, (f.get("mana_cost", "") for f in faces))),
             "".join(c.get("colors") or sorted({x for f in faces for x in f.get("colors", [])})),
             c["rarity"][0], c.get("artist") or "",
-        ])
+        ] + ([printed(c, faces)] if printed(c, faces) else []))
     if len(rows) < 90000:
         sys.exit("The card file looks incomplete, so nothing was changed.")
     rows.sort(key=lambda r: (r[1], r[2], r[3]))  # same names side by side compress far better

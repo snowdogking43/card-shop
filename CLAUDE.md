@@ -9,6 +9,7 @@
 - A click on `data-a="x"` runs `A.x`, a form with `data-f="x"` runs `F.x`, and seller tabs are in `T`. Put text through `esc()`. Money is whole cents.
 - `ledger()` in `app.js` is the only place that decides what counts as money in or out. The gauge, chart, Money tab and Stats all use it.
 - `log.js` reads the quick log's notes. It has no screen and no storage. Give every new phrase it should understand a line in `tests/notes.js`. When it can't tell, the app asks. It never guesses.
+- `find.js` looks up cards in the saved list. It has no screen and no storage. Never cut a list of results short without saying how many are left and a button to see them. After changing it, run every card through it: `for n in 0 1 2 3; do node tests/find.js all $n & done; wait`.
 - The box someone is typing in must never be rebuilt, or Android's keyboard drops letters. `weave()` takes care of that.
 - Scryfall's picture rules: don't cover or crop the artist and copyright line on a card, don't recolor or stretch it, and credit the artist where only the art is shown.
 - Words on screen are for a busy seller and their buyers: short, plain, no jargon.

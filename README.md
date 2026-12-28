@@ -32,6 +32,7 @@ Publish by pushing to `main`. The next time a tablet is online, the seller sees 
 |---|---|
 | `app.js` | The app |
 | `log.js` | Turns a quick note about a sale, purchase or trade into money and stock |
+| `find.js` | Finds any Magic card by name, set, number or a near spelling |
 | `style.css` | How it looks, with the five garden looks at the top |
 | `sw.js` | Keeps the app on the tablet, so it opens with no internet |
 | `symbols.js`, `fonts/` | Lettering, mana symbols and set symbols (`tools/symbols.py`) |
