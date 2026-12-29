@@ -17,7 +17,9 @@ exports.test=async(name,fn,{site=ROOT,file='',context={},market=PRICES}={})=>{
   // Opens the shop for the first time and waits for the card list that comes with it.
   start:async()=>{await p.goto(url);await t.toast(/are saved on this device/,60000)},
   binder:async(id='b1')=>{await p.click(`[data-a=btab][data-t=${id}]`);await p.waitForSelector('.book')},
-  place:async k=>{await p.click('[data-a=places]');await p.click(`#panel .row [data-t=${k}]`)},
+  // Shows buyers the real binders page by page, instead of every card mixed at random.
+  real:async()=>{await t.tab('binders');await t.a('view','[data-k=real]');await T(100)},
+  place:async k=>{await p.click(`.tabs [data-t=${k}]`)},
   pin:async v=>{await p.fill('#panel [name=pin]',v);await p.keyboard.press('Enter');await T(100)},
   // Swaps the list of pack prices the shop downloads.
   market:f=>{list.f=f},

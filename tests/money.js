@@ -1,6 +1,6 @@
 // Quick log, the "until you're profitable" gauge, the profit chart, and box 3.
 const {test,tmp}=require('./kit'),fs=require('fs');
-test('money',async({p,a,ok,T,txt,tab,toast,said,start,save,wide,place,binder})=>{
+test('money',async({real,p,a,ok,T,txt,tab,toast,said,start,save,wide,place,binder})=>{
  const main=async()=>(await txt('main')).replace(/\s+/g,' '),open=(s='')=>a('quick','.quick'+s),heard=async()=>(await txt('#heard')).replace(/\s+/g,' ').trim(),amount=()=>p.inputValue('#panel [name=amount]'),say=async t=>{await p.fill('#say',t);await T(260)},done=async()=>{await p.click('#panel .pk');await T(150)},log=async t=>{await open();await say(t);await done();return said()};
  await start();await tab('money');ok('starts by asking what was spent',/what you've already spent/.test(await main()));
  // Spending
@@ -26,7 +26,7 @@ test('money',async({p,a,ok,T,txt,tab,toast,said,start,save,wide,place,binder})=>
  await a('process');await p.fill('#find','Cyclonic Rift');await p.keyboard.press('Enter');await p.waitForSelector('[data-a=pick]');await p.locator('[data-a=pick]').first().click();await p.fill('#panel [name=qty]','2');await p.fill('#panel [name=price]','25');await save();ok('ready for the next card from the pile',await p.isVisible('#find'));await a('close');ok('the pile stays until sorted',/Star Trek Play Booster Opened/.test(await main()));await a('dropbox');ok('then it is cleared',/All caught up/.test(await main()));
  // A sale through the cart, a cash trade-in and store credit all use the same total.
  const net=async()=>{await tab('money');return(await main()).match(/(?:profitable|You're profitable) (\$[\d.]+ (?:to go|ahead))/)?.[1]};ok('total so far',await net()==='$141.50 to go',await net());
- await a('tobuyer');await binder();await p.locator('.pocket [data-a=add]').first().click();await a('ready');await a('lock2');await a('order');await p.click('#panel form .pk');await T(150);const after=await net();ok('a cart sale counts by itself',after==='$111.50 to go'||after==='$116.50 to go',after);
+ await real();await a('tobuyer');await binder();await p.locator('.pocket [data-a=add]').first().click();await a('ready');await a('lock2');await a('order');await p.click('#panel form .pk');await T(150);const after=await net();ok('a cart sale counts by itself',after==='$111.50 to go'||after==='$116.50 to go',after);
  await tab('stats');ok('stats shows the same profit',new RegExp('Profit −\\'+after.split(' ')[0]).test(await main()),(await main()).match(/Profit .{12}/)?.[0]);ok('stats counts logged sales',/All time \$46\.00 3 sales/.test(await main()),(await main()).match(/All time .{20}/)?.[0]);ok('best sellers too',/Star Trek ?Play Booster ?2 sold/.test(await main()),(await main()).match(/Best sellers.{90}/)?.[0]);
  // A regular's points
  await tab('buyers');await a('person');await p.fill('#panel [name=name]','Riley');await save();await log('sold bulk to riley 12');await tab('buyers');ok('a regular gets points',/Riley[\s\S]*12/.test(await txt('main')),await main());

@@ -25,7 +25,7 @@ def pack_art(src):
 
 
 def shell():
-    keep = [ROOT / n for n in ("index.html", "style.css", "symbols.js", "log.js", "find.js", "app.js", "manifest.webmanifest")]
+    keep = [ROOT / n for n in ("index.html", "style.css", "symbols.js", "log.js", "find.js", "facts.js", "sorter.js", "app.js", "manifest.webmanifest")]
     return keep + sorted(p for d in ("fonts", "art", "icons") for p in (ROOT / d).iterdir() if p.is_file())
 
 
@@ -57,9 +57,9 @@ def main():
         h = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>\n|<link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n', "", h)
         h = h.replace('<link rel="stylesheet" href="style.css">', "<style>\n" + css + "</style>")
         cat = base64.b64encode((ROOT / "catalog/cards.json.gz").read_bytes()).decode()
-        js = "".join((ROOT / n).read_text(encoding="utf-8") for n in ("symbols.js", "log.js", "find.js", "app.js"))
+        js = "".join((ROOT / n).read_text(encoding="utf-8") for n in ("symbols.js", "log.js", "find.js", "facts.js", "sorter.js", "app.js"))
         assert "</script" not in js.lower()
-        h = h.replace('<script src="symbols.js"></script>\n<script src="log.js"></script>\n<script src="find.js"></script>\n<script src="app.js"></script>', f'<script type="text/plain" id="cards">{cat}</script>\n<script>\n{js}</script>')
+        h = h.replace('<script src="symbols.js"></script>\n<script src="log.js"></script>\n<script src="find.js"></script>\n<script src="facts.js"></script>\n<script src="sorter.js"></script>\n<script src="app.js"></script>', f'<script type="text/plain" id="cards">{cat}</script>\n<script>\n{js}</script>')
         assert "<style>" in h and 'id="cards"' in h
         pathlib.Path(a.single).write_text(h, encoding="utf-8")
         print("single file", f"{len(h) / 1e6:.1f} MB")

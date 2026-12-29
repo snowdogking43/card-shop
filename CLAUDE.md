@@ -10,6 +10,8 @@
 - `ledger()` in `app.js` is the only place that decides what counts as money in or out. The gauge, chart, Money tab and Stats all use it.
 - `log.js` reads the quick log's notes. It has no screen and no storage. Give every new phrase it should understand a line in `tests/notes.js`. When it can't tell, the app asks. It never guesses.
 - `find.js` looks up cards in the saved list. It has no screen and no storage. Never cut a list of results short without saying how many are left and a button to see them. After changing it, run every card through it: `for n in 0 1 2 3; do node tests/find.js all $n & done; wait`.
+- `sorter.js` decides what kind of card something is. It has no screen and no storage. The buyer's filter, deals for one kind of card, the mixed binders and Stats all use it. `facts.js` is made by `tools/catalog.py`, never by hand.
+- Buyers see binders the app fills at random each day (`books()`) from the cards in the real binders (`S.binders`). A card's `bin`, `page` and `slot` always say where the real card is, and only the seller is told. `S.view` `'real'` shows the real binders instead. A binder with `isBox()` is a box: no page or pocket, never dealt into the binders, but buyers can look its cards up.
 - The box someone is typing in must never be rebuilt, or Android's keyboard drops letters. `weave()` takes care of that.
 - Scryfall's picture rules: don't cover or crop the artist and copyright line on a card, don't recolor or stretch it, and credit the artist where only the art is shown.
 - Words on screen are for a busy seller and their buyers: short, plain, no jargon.

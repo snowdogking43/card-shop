@@ -1,10 +1,10 @@
 // Binders hold many pages, fill up by themselves, and say so.
 const {test}=require('./kit');
-test('binder pages',async({p,a,ok,T,txt,tab,said,start,save,binder})=>{
+test('binder pages',async({p,a,ok,T,txt,tab,said,start,save,binder,real})=>{
  await start();await tab('cards');await p.click('main .row [data-a=new]');const where=[];
  for(let i=1;i<=11;i++){await p.fill('#find','pip '+i);await p.keyboard.press('Enter');await p.waitForSelector('[data-a=pick]');await a('pick','>>nth=0');await p.fill('[name=price]','1');await p.click('#panel .pk');await p.waitForSelector('#find');where.push((await said()).match(/page \d+, pocket \d+/)?.[0])}
  ok('the tenth card starts page 2 by itself',where[8]==='page 1, pocket 9'&&where[9]==='page 2, pocket 1'&&where[10]==='page 2, pocket 2',where.slice(8).join(' / '));
  await p.fill('#find','pip 12');await p.keyboard.press('Enter');await a('pick','>>nth=0');await p.fill('[name=price]','1');await p.fill('#slot','30');ok('counting past a page is explained',await txt('#count')==='Pocket 30 is page 4, pocket 3.',await txt('#count'));await save();ok('and saved there, not refused',/page 4, pocket 3/.test(await said()),await said());await a('close');
  await tab('binders');ok('binders say how much they hold',/12 of 360 pockets filled · 40 pages of 9/.test(await txt('main')),(await txt('.thing')).replace(/\s+/g,' ').slice(0,90));if(process.env.SHOT)await p.screenshot({path:process.env.SHOT+'/bind1.png'});
  await a('editbinder','[data-id=b1]');ok('room shown while editing',/Room for 360 different cards/.test(await txt('#holds')));await p.fill('[name=pages]','20');await p.keyboard.press('Tab');await T(100);ok('room follows the pages',/Room for 180/.test(await txt('#holds')),await txt('#holds'));if(process.env.SHOT)await p.screenshot({path:process.env.SHOT+'/bind2.png'});await save();ok('pages saved',/12 of 180 pockets filled · 20 pages of 9/.test(await txt('main')));
- await a('tobuyer');await binder();ok('buyers turn through all of them',/of 4/.test(await txt('.where')),await txt('.where'));await a('pg','[data-d="1"]');ok('page 2 has the tenth card',await p.locator('.pocket .pic').count()>=2)});
+ await real();await a('tobuyer');await binder();const nums=(await txt('.nums')).replace(/\s+/g,' ').trim();ok('buyers turn through all of them',nums==='Page 1 2–3 4',nums);await a('pg','.next');ok('page 2 has the tenth card',await p.locator('.pocket .pic').count()>=2)});

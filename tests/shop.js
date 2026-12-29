@@ -1,15 +1,15 @@
 // Selling: samples, cart, deals, orders, PIN, points, backup and restore, two tabs.
 const {test,tmp}=require('./kit'),fs=require('fs');
-test('shop',async({p,c,a,ok,T,txt,tab,said,start,binder,place,pin,offline,online,wide,url,hook,save})=>{
+test('shop',async({real,p,c,a,ok,T,txt,tab,said,start,binder,place,pin,offline,online,wide,url,hook,save})=>{
  await start();ok('card list ready on first open',true,await said());
  await a('sample');await p.waitForFunction(()=>document.querySelectorAll('.tile .pic img').length>=8,null,{timeout:30000});ok('samples load with pictures',true);
  await a('new');await p.fill('#find','trc 499');await p.keyboard.press('Enter');await a('pick');await p.fill('[name=qty]','1');await p.fill('[name=price]','2');await save();ok('duplicate merges',/now it's 3/.test(await said()),await said());
  await p.fill('#find','Rhystic Study');await p.keyboard.press('Enter');await p.waitForSelector('#pf');await p.fill('#pf','jumpstart');await p.locator('[data-a=pick]').first().click();await p.selectOption('#bin','home');await p.click('#panel .pk');await p.waitForSelector('#find');await a('close');
  await tab('settings');await p.fill('[name=pin]','1234');await p.fill('[name=need]','5');await p.click('main .go');
- await a('tobuyer');await p.waitForSelector('.hero');ok('buyer starts at the front with a binder cover',await p.locator('.cover').count()===1&&/Main binder/.test(await txt('.cover')));
+ await real();await a('tobuyer');await p.waitForSelector('.hero');ok('buyer starts at the front with a binder cover',await p.locator('.cover').count()===1&&/Main binder/.test(await txt('.cover')));
  await binder();const adds=p.locator('.pocket [data-a=add]');for(let i=0;i<3;i++)await adds.first().click();ok('stock limit',await adds.first().isDisabled());
  await adds.nth(1).click();await T(50);const hint=await txt('.cart .deal').catch(()=>'');ok('deal hint',/more/.test(hint),hint);
- await place('home');await a('want');await p.fill('#nick','Tester');await a('btab','[data-t=deals]');await p.locator('.good [data-a=add]').click();
+ await place('more');await a('want');await p.fill('#nick','Tester');await a('btab','[data-t=deals]');await p.locator('.good [data-a=add]').click();
  ok('cart total',/Total\s*\$13\.50/.test(await txt('.cart')),(await txt('.cart')).match(/Total\s*\S+/)?.[0]);
  await a('ready');ok('order screen',/Order 101/.test(await txt('#done')));await a('lock2');await pin('9999');ok('wrong PIN blocked',await p.locator('[data-a=tobuyer]').count()===0);await pin('1234');
  await a('order');ok('no reward for new buyer',!await p.isVisible('#rw'));ok('order lists the card to bring',/Bring next time\s*Rhystic Study/.test(await txt('#panel')));await p.click('#panel form .pk');await T();ok('points',/13 points/.test(await said()),await said());
