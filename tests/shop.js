@@ -6,7 +6,7 @@ test('shop',async({real,p,c,a,ok,T,txt,tab,said,start,binder,place,pin,offline,o
  await a('new');await p.fill('#find','trc 499');await p.keyboard.press('Enter');await a('pick');await p.fill('[name=qty]','1');await p.fill('[name=price]','2');await save();ok('duplicate merges',/now it's 3/.test(await said()),await said());
  await p.fill('#find','Rhystic Study');await p.keyboard.press('Enter');await p.waitForSelector('#pf');await p.fill('#pf','jumpstart');await p.locator('[data-a=pick]').first().click();await p.selectOption('#bin','home');await p.click('#panel .pk');await p.waitForSelector('#find');await a('close');
  await tab('settings');await p.fill('[name=pin]','1234');await p.fill('[name=need]','5');await p.click('main .go');
- await real();await a('tobuyer');await p.waitForSelector('.hero');ok('buyer starts at the front with a binder cover',await p.locator('.cover').count()===1&&/Main binder/.test(await txt('.cover')));
+ await real();await a('stored','[data-k="1"]');await a('tobuyer');await p.waitForSelector('.hero');ok('buyer starts at the front with a binder cover',await p.locator('.cover').count()===1&&/Main binder/.test(await txt('.cover')));
  await binder();const adds=p.locator('.pocket [data-a=add]');for(let i=0;i<3;i++)await adds.first().click();ok('stock limit',await adds.first().isDisabled());
  await adds.nth(1).click();await T(50);const hint=await txt('.cart .deal').catch(()=>'');ok('deal hint',/more/.test(hint),hint);
  await place('more');await a('want');await p.fill('#nick','Tester');await a('btab','[data-t=deals]');await p.locator('.good [data-a=add]').click();

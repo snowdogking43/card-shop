@@ -50,9 +50,10 @@ const spin=(id,h)=>{for(const c of id)h=Math.imul(h^c.charCodeAt(),16777619);h=M
 const order=(items,seed)=>{const h=spin(String(seed),2166136261);return items.map(i=>[spin(i.id,h),i]).sort((a,b)=>a[0]-b[0]).map(x=>x[1])};
 // How much a card catches the eye: special art first, then foils, then what it's worth.
 const LOOKS={Masterpiece:5,Borderless:5,Showcase:4,'Extended art':3,'Full art':3,'Retro frame':3,Promo:1},appeal=i=>(LOOKS[special(i)]||0)+(shiny(i)?2:0)+(i.price>=2000?3:i.price>=500?2:i.price>=100?1:0)-(kind(i)==='Basic lands'?2:0);
-// Fills n binders at random. Page 1 of each is its best-looking cards, and page 2 more of them if there are enough. A card stays in its binder when others sell.
+// Fills n binders at random, with the same number of cards in each. Page 1 is its best-looking cards, and page 2 more of them if there are enough.
+// When a card sells, nearly every other one stays in its binder.
 const PAGE=9,CATCHY=4;
-function fill(items,n,seed){if(!n)return[];const out=Array.from({length:n},()=>[]),h=spin('binder '+seed,2166136261);for(const i of order(items,seed))out[spin(i.id,h)%n].push(i);
+function fill(items,n,seed){if(!n)return[];const out=Array.from({length:n},()=>[]),h=spin('binder '+seed,2166136261),room=Math.ceil(items.length/n);for(const i of order(items,seed)){let k=spin(i.id,h)%n;while(out[k].length>=room)k=(k+1)%n;out[k].push(i)}
  return out.map(l=>{const best=l.slice().sort((a,b)=>appeal(b)-appeal(a)).filter((i,k)=>k<PAGE||k<2*PAGE&&appeal(i)>=CATCHY),front=new Set(best);return[...best,...l.filter(i=>!front.has(i))]})}
 
 // How often luck alone would give a kind at least this many sales (hi), or at most this many (lo), if every kind sold equally well.

@@ -1,6 +1,6 @@
 # Card Shop
 
-A card shop that runs on one Android tablet. Buyers flip through binders, see pictures and prices, filter by color, type, rarity or price, and fill a cart. The app can fill the binders on the screen at random from the seller's real ones, and each order says which real pocket or box a card is in. The seller's side, behind a PIN, keeps track of stock, trade-ins, sealed packs, a want list, deals, points and sales. A quick log takes notes like "sold 2 star trek packs 10", and the Money tab shows how far the shop is from making a profit. After the first visit it works with no internet, and that includes looking up any printed Magic card.
+A card shop that runs on one Android tablet. Buyers flip through binders, see pictures and prices, filter by color, type, rarity or price, and fill a cart. The app fills the binders on the screen at random from the seller's real binders and storage, and each order says where the real card is. The seller's side, behind a PIN, keeps track of stock, trade-ins, sealed packs, a want list, deals, points and sales. A quick log takes notes like "sold 2 star trek packs 10", and the Money tab shows how far the shop is from making a profit. After the first visit it works with no internet, and that includes looking up any printed Magic card.
 
 ## Put it on a tablet
 
