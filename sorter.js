@@ -48,13 +48,18 @@ function copies(items,near){const by=new Map,out=[];
 // A random order that stays the same for the same seed, even when cards sell or get added.
 const spin=(id,h)=>{for(const c of id)h=Math.imul(h^c.charCodeAt(),16777619);h=Math.imul(h^h>>>16,2246822507);h=Math.imul(h^h>>>13,3266489909);return(h^h>>>16)>>>0};
 const order=(items,seed)=>{const h=spin(String(seed),2166136261);return items.map(i=>[spin(i.id,h),i]).sort((a,b)=>a[0]-b[0]).map(x=>x[1])};
-// How much a card catches the eye: special art first, then foils, then what it's worth.
-const LOOKS={Masterpiece:5,Borderless:5,Showcase:4,'Extended art':3,'Full art':3,'Retro frame':3,Promo:1},appeal=i=>(LOOKS[special(i)]||0)+(shiny(i)?2:0)+(i.price>=2000?3:i.price>=500?2:i.price>=100?1:0)-(kind(i)==='Basic lands'?2:0);
-// Fills n binders at random, with the same number of cards in each. Page 1 is its best-looking cards, and page 2 more of them if there are enough.
-// When a card sells, nearly every other one stays in its binder.
-const PAGE=9,CATCHY=4;
-function fill(items,n,seed){if(!n)return[];const out=Array.from({length:n},()=>[]),h=spin('binder '+seed,2166136261),room=Math.ceil(items.length/n);for(const i of order(items,seed)){let k=spin(i.id,h)%n;while(out[k].length>=room)k=(k+1)%n;out[k].push(i)}
- return out.map(l=>{const best=l.slice().sort((a,b)=>appeal(b)-appeal(a)).filter((i,k)=>k<PAGE||k<2*PAGE&&appeal(i)>=CATCHY),front=new Set(best);return[...best,...l.filter(i=>!front.has(i))]})}
+// How good a card looks: special art first, then foils. It decides which of two cards with the same price goes first.
+const LOOKS={Masterpiece:5,Borderless:5,Showcase:4,'Extended art':3,'Full art':3,'Retro frame':3,Promo:1},appeal=i=>(LOOKS[special(i)]||0)+(shiny(i)?2:0)-(kind(i)==='Basic lands'?2:0);
+// The order in a binder and in what a buyer finds: the most expensive first.
+const first=(a,b)=>(b.price||0)-(a.price||0)||appeal(b)-appeal(a);
+// Fills n binders at random, with the same number of cards in each and the most expensive ones up front. Cards that are last(i) go behind all the others.
+// It shares out one price step at a time, so no binder gets most of the expensive cards. When a card sells, most other ones stay in their binder.
+const STEPS=[10000,5000,3000,2000,1000,700,500,300,100,-Infinity];
+function fill(items,n,seed,last=()=>false){if(!n)return[];
+ const out=Array.from({length:n},()=>[]),h=spin('binder '+seed,2166136261),groups=Array.from({length:STEPS.length*2},()=>[]);let done=0;
+ for(const i of order(items,seed))groups[(last(i)?STEPS.length:0)+STEPS.findIndex(s=>(i.price||0)>=s)].push(i);
+ for(const g of groups){done+=g.length;const room=Math.ceil(done/n);for(const i of g){let k=spin(i.id,h)%n;while(out[k].length>=room)k=(k+1)%n;out[k].push(i)}}
+ return out.map(l=>l.sort((a,b)=>last(a)-last(b)||first(a,b)))}
 
 // How often luck alone would give a kind at least this many sales (hi), or at most this many (lo), if every kind sold equally well.
 const lf=[0],fact=n=>{for(let k=lf.length;k<=n;k++)lf[k]=lf[k-1]+Math.log(k);return lf[n]},ways=(n,k)=>fact(n)-fact(k)-fact(n-k);
@@ -66,5 +71,5 @@ function tally(cards,group){const m=new Map,sold=cards.filter(c=>c.n>0).length;
  for(const c of cards){const g=group(c.i),r=m.get(g)||{name:g,shown:0,sold:0,copies:0,amt:0};r.shown++;r.sold+=c.n>0;r.copies+=c.n;r.amt+=c.amt;m.set(g,r)}
  for(const r of m.values()){const l=luck(cards.length,sold,r.shown,r.sold);r.rate=r.sold/r.shown;r.say=sold<ENOUGH||m.size<2?'':l.hi<LUCK?'well':l.lo<LUCK?'slow':r.shown*sold/cards.length>=3?'same':'few'}
  return[...m.values()].sort((a,b)=>b.rate-a.rate||b.sold-a.sold||b.shown-a.shown)}
-return{kind,color,price,rarity,use,look,version,plain,exact,copies,order,appeal,fill,IS,ROWS,fits,tags,luck,tally,ENOUGH}})(typeof module==='object'?require('./facts.js'):{POPULAR,SPECIAL});
+return{kind,color,price,rarity,use,look,version,plain,exact,copies,order,first,fill,IS,ROWS,fits,tags,luck,tally,ENOUGH}})(typeof module==='object'?require('./facts.js'):{POPULAR,SPECIAL});
 if(typeof module==='object')module.exports=sorter;
